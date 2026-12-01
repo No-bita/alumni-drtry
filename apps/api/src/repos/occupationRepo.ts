@@ -130,6 +130,44 @@ export class OccupationRepo {
     return row ? mapView(row) : null;
   }
 
+  /** Exact-duplicate lookup so a retried save can reuse the row it already created. */
+  async findIdentical(input: CreateOccupationInput): Promise<OccupationView | null> {
+    const result = await this.db.query<OccupationViewRow>(
+      `
+      SELECT
+        o.*,
+        ot.code AS occupation_type_code,
+        ot.name AS occupation_type_name,
+        org.name::TEXT AS organization_name
+      FROM occupations o
+      JOIN occupation_types ot ON ot.id = o.occupation_type_id
+      LEFT JOIN organizations org ON org.id = o.organization_id
+      WHERE o.person_id = $1
+        AND o.occupation_type_id = $2
+        AND o.organization_id IS NOT DISTINCT FROM $3
+        AND o.role_title = $4
+        AND o.description IS NOT DISTINCT FROM $5
+        AND o.start_date IS NOT DISTINCT FROM $6::date
+        AND o.end_date IS NOT DISTINCT FROM $7::date
+        AND o.is_current = $8
+      ORDER BY o.created_at ASC
+      LIMIT 1
+      `,
+      [
+        input.personId,
+        input.occupationTypeId,
+        input.organizationId,
+        input.roleTitle,
+        input.description,
+        input.startDate,
+        input.endDate,
+        input.isCurrent
+      ]
+    );
+    const row = result.rows[0];
+    return row ? mapView(row) : null;
+  }
+
   async create(input: CreateOccupationInput): Promise<OccupationView> {
     const result = await this.db.query<OccupationViewRow>(
       `

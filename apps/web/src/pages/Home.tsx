@@ -1,6 +1,6 @@
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Nav } from "../components/Nav";
 import { Button } from "../components/Button";
 import { useAuth } from "../contexts/AuthContext";
@@ -654,13 +654,17 @@ export function Home() {
   // });
 
   // Opportunities for you: the Wall ranked for the viewer, own posts left out (docs/bulletin-feed-ranking.md).
-  const opportunitiesQuery = useQuery({
+  // Paged: the server answers 48 at a time with pageInfo.hasMore/nextOffset; older posts load on tap.
+  const opportunitiesQuery = useInfiniteQuery({
     queryKey: ["home", "opportunity-rail"],
-    queryFn: ({ signal }) =>
+    queryFn: ({ signal, pageParam }) =>
       assertApiGet<IntentcastFeedResponse>(
-        "/v1/intentcasts?limit=48&offset=0&excludeAuthorSoftDeleted=true&scope=home_wall&sort=for_you",
+        `/v1/intentcasts?limit=48&offset=${pageParam}&excludeAuthorSoftDeleted=true&scope=home_wall&sort=for_you`,
         signal
       ),
+    initialPageParam: 0,
+    getNextPageParam: (lastPage) =>
+      lastPage.pageInfo.hasMore && lastPage.pageInfo.nextOffset != null ? lastPage.pageInfo.nextOffset : undefined,
     enabled: authenticated,
   });
 
@@ -689,7 +693,7 @@ export function Home() {
     authenticated &&
     !useDevMocks &&
     (opportunitiesQuery.isPending ||
-      (opportunitiesQuery.isFetching && (opportunitiesQuery.data?.intentcasts.length ?? 0) === 0));
+      (opportunitiesQuery.isFetching && (opportunitiesQuery.data?.pages[0]?.intentcasts.length ?? 0) === 0));
 
   const bulletinRepliesFeedLoading =
     authenticated &&
@@ -698,8 +702,17 @@ export function Home() {
 
   const opportunityIntentcasts = useMemo(() => {
     if (useDevMocks) return HOME_MOCK_OPPORTUNITIES.map(homeMockOpportunityToIntentcast);
-    return opportunitiesQuery.data?.intentcasts ?? [];
+    return opportunitiesQuery.data?.pages.flatMap((page) => page.intentcasts) ?? [];
   }, [opportunitiesQuery.data, useDevMocks]);
+
+  /** Older Wall posts beyond the first page (BUG-006): fetch the server's next offset on tap. */
+  const opportunitiesHasMore = !useDevMocks && opportunitiesQuery.hasNextPage === true;
+  const opportunitiesLoadingMore = opportunitiesQuery.isFetchingNextPage;
+  const loadMoreOpportunities = useCallback(() => {
+    if (opportunitiesQuery.hasNextPage && !opportunitiesQuery.isFetchingNextPage) {
+      void opportunitiesQuery.fetchNextPage();
+    }
+  }, [opportunitiesQuery]);
   const viewModel = useMemo(() => {
     const totalCountFor = (category: Exclude<HomeOpportunityCategory, "all">) =>
       opportunityIntentcasts.filter((ic) => normalizeOpportunityCard(ic.content, ic.category).category === category)
@@ -792,6 +805,9 @@ export function Home() {
               categoryCounts={viewModel.categoryCounts}
               opportunitiesFeedLoading={opportunitiesFeedLoading}
               opportunitiesFeedError={opportunitiesQuery.isError}
+              opportunitiesHasMore={opportunitiesHasMore}
+              opportunitiesLoadingMore={opportunitiesLoadingMore}
+              onLoadMoreOpportunities={loadMoreOpportunities}
               viewerPersonId={authPersonId}
               canManageWallPins={auth.status === "authenticated" && (auth.person.role === "admin" || auth.person.role === "super_admin") && !auth.person.isDemo}
               bulletinRepliesFeed={bulletinRepliesQuery.data ?? undefined}

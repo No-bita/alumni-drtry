@@ -241,3 +241,10 @@
   outline: 3px solid var(--ochre, var(--brick));
   outline-offset: -3px;
 }
+
+/* BUG-006: "Show older posts" control at the end of the opportunities feed. */
+.home-ideal__opportunity-feed-more {
+  display: flex;
+  justify-content: center;
+  padding: 12px 0 4px;
+}

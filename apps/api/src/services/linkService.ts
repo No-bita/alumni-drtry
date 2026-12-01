@@ -45,20 +45,30 @@ export class LinkService {
     return this.linkRepo.listByPerson(personId);
   }
 
-  async createMyLink(personId: string, input: UpsertLinkInput): Promise<ProfileLinkView> {
+  /**
+   * Creates a profile link. A retried onboarding save re-posts a link that already succeeded;
+   * that retry returns the existing link with created=false instead of a 409 the member reads as
+   * an unexplained failure. Changing an existing link still goes through updateMyLink.
+   */
+  async createMyLink(personId: string, input: UpsertLinkInput): Promise<{ link: ProfileLinkView; created: boolean }> {
     const platform = input.platform.trim();
     const url = requireWebUrl(input.url.trim());
     const label = normalizeLinkText(input.label);
 
     try {
-      return await this.linkRepo.create({
+      const link = await this.linkRepo.create({
         personId,
         platform,
         url,
         label
       });
+      return { link, created: true };
     } catch (error) {
       if (isPgUniqueViolation(error)) {
+        const existing = await this.linkRepo.findByPersonPlatformUrl(personId, platform, url);
+        if (existing) {
+          return { link: existing, created: false };
+        }
         throw new AppError(409, "LINK_DUPLICATE", "This link already exists on your profile.");
       }
       throw error;

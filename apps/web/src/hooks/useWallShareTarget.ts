@@ -8,8 +8,11 @@ export const WALL_SHARE_HIGHLIGHT_MS = 10_000;
 
 export const WALL_SHARE_UNAVAILABLE = "That post isn't available anymore.";
 
+/** Temporary failure (server hiccup, network): the post may still be there, so a retry is offered. */
+export const WALL_SHARE_LOAD_FAILED = "We couldn't load that post right now. Check your connection and try again.";
+
 /** waiting: feed loading, or asking the single-post API · fetched: found there · scrolled · unavailable */
-type Phase = "idle" | "waiting" | "fetched" | "scrolled" | "unavailable";
+type Phase = "idle" | "waiting" | "fetched" | "scrolled" | "unavailable" | "load-failed";
 
 function prefersReducedMotion(): boolean {
   try {
@@ -95,9 +98,19 @@ export function useWallShareTarget({
         setPhase("fetched");
         return;
       }
-      setNotice(WALL_SHARE_UNAVAILABLE);
-      setPhase("unavailable");
-      clearHash();
+      // Permanent only when the server answered and the post is missing, forbidden, closed or
+      // author-removed. Anything else (5xx, network) is temporary: keep the link target so a
+      // retry can still find the post, and say so instead of claiming it is gone.
+      const answered = res.status !== undefined || res.data !== undefined;
+      const permanent = found !== undefined || (answered && (res.status === 403 || res.status === 404));
+      if (permanent) {
+        setNotice(WALL_SHARE_UNAVAILABLE);
+        setPhase("unavailable");
+        clearHash();
+        return;
+      }
+      setNotice(WALL_SHARE_LOAD_FAILED);
+      setPhase("load-failed");
     })();
     return () => controller.abort();
   }, [lookingUp, inLoadedFeed, targetId, clearHash]);
@@ -165,11 +178,20 @@ export function useWallShareTarget({
     };
   }, [highlightedId]);
 
+  /** Re-runs the single-post lookup after a temporary failure (the hash target is still intact). */
+  const retry = useCallback(() => {
+    if (phase !== "load-failed") return;
+    setNotice(null);
+    setPhase("waiting");
+  }, [phase]);
+
   return {
     /** A shared post that wasn't in the loaded feed (shown at the top of The Wall). */
     extraPost: phase === "fetched" || phase === "scrolled" ? extraPost : null,
     highlightedId,
     notice,
     dismissNotice: () => setNotice(null),
+    /** Set after a temporary load failure; retries the lookup. */
+    retry: phase === "load-failed" ? retry : null,
   };
 }
