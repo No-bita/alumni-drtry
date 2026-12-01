@@ -194,7 +194,10 @@ describe("Login page", () => {
     apiPost.mockResolvedValue({ error: { code: "AUTH_DOMAIN_NOT_ALLOWED", message: "Use your institute email." } });
     mount();
     await submit("x@unlisted-institute.edu");
-    expect(await screen.findByText("Use your institute email.")).toBeTruthy();
+    expect(
+      await screen.findByText("Is this the email you signed up with? We let in IIT and IIM alumni one by one")
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Not on the list yet? Request access" })).toBeTruthy();
     expect(screen.queryByRole("group", { name: "One-time code" })).toBeNull();
   });
 
