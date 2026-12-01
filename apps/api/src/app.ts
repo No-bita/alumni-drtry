@@ -22,6 +22,7 @@ import { brokerConversationRoutes } from "./routes/brokerConversationRoutes.js";
 import { BrokerService } from "./services/brokerService.js";
 import { BrokerConversationService } from "./services/brokerConversationService.js";
 import { feedbackRoutes } from "./routes/feedbackRoutes.js";
+import { accessRequestRoutes } from "./routes/accessRequestRoutes.js";
 import { discoveryRoutes } from "./routes/discoveryRoutes.js";
 import { intentcastRoutes } from "./routes/intentcastRoutes.js";
 import { matchRoutes } from "./routes/matchRoutes.js";
@@ -54,6 +55,7 @@ import { AdminPlacesService } from "./services/adminPlacesService.js";
 import { CampusMonthlyService } from "./services/campusMonthlyService.js";
 import { HomeSummaryService } from "./services/homeSummaryService.js";
 import { FeedbackService } from "./services/feedbackService.js";
+import { AccessRequestService } from "./services/accessRequestService.js";
 import { AnalyticsService } from "./services/analyticsService.js";
 import { CloudApiSender, RecordingSender, type WhatsAppSender } from "./whatsapp/client.js";
 import { WhatsAppService } from "./whatsapp/service.js";
@@ -186,6 +188,7 @@ export async function createApp(options: CreateAppOptions = {}) {
   const homeSummaryService = new HomeSummaryService(pool);
   const analyticsService = new AnalyticsService(pool);
   const feedbackService = new FeedbackService(pool);
+  const accessRequestService = new AccessRequestService(pool);
   const citiesService = new CitiesService(pool, contactRequestService);
   profileService.setResidenceSync(citiesService);
   app.decorate("authService", authService);
@@ -213,6 +216,7 @@ export async function createApp(options: CreateAppOptions = {}) {
   app.decorate("campusMonthlyService", campusMonthlyService);
   app.decorate("homeSummaryService", homeSummaryService);
   app.decorate("feedbackService", feedbackService);
+  app.decorate("accessRequestService", accessRequestService);
   app.decorate("analyticsService", analyticsService);
   app.decorate("whatsappService", whatsappService);
   app.decorate("discoveryLimiter", new DiscoveryReadLimiter(pool, options.discoveryLimits));
@@ -407,6 +411,7 @@ export async function createApp(options: CreateAppOptions = {}) {
   await app.register(adminMetricsRoutes);
   await app.register(campusMonthlyRoutes);
   await app.register(feedbackRoutes);
+  await app.register(accessRequestRoutes);
 
   app.get("/", async (_request, reply) =>
     reply.code(200).send({

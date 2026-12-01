@@ -17,6 +17,7 @@ import type { CareersService } from "../services/careersService.js";
 import type { CitiesService } from "../services/citiesService.js";
 import type { HomeSummaryService } from "../services/homeSummaryService.js";
 import type { FeedbackService } from "../services/feedbackService.js";
+import type { AccessRequestService } from "../services/accessRequestService.js";
 import type { AnalyticsService } from "../services/analyticsService.js";
 import type { WhatsAppService } from "../whatsapp/service.js";
 import type { IntentcastService } from "../services/intentcastService.js";
@@ -49,6 +50,7 @@ declare module "fastify" {
     citiesService: CitiesService;
     homeSummaryService: HomeSummaryService;
     feedbackService: FeedbackService;
+    accessRequestService: AccessRequestService;
     analyticsService: AnalyticsService;
     whatsappService: WhatsAppService;
     discoveryLimiter: DiscoveryReadLimiter;

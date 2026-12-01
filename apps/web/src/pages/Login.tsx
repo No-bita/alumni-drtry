@@ -23,6 +23,8 @@ import { warmUpApi } from "../lib/apiWarmup";
 import { canAccessOnboardingFlow } from "../lib/onboardingEligibility";
 import { useAuth, type AuthSessionSnapshot } from "../contexts/AuthContext";
 import { takeReturnTo } from "../lib/returnTo";
+import { AccessRequestForm, type AccessRequestKind } from "../components/AccessRequestForm";
+import { ACCESS_COPY } from "../lib/accessRequestCopy";
 
 type LoginPhase = "form" | "sending" | "timeout" | "sent";
 type SentAuthMethod = "otp" | "password";
@@ -87,6 +89,9 @@ export function Login() {
   const emailDomainInvalid = email.trim().length > 0 && !isInstitutionalEmail(email);
   const [phase, setPhase] = useState<LoginPhase>("form");
   const [error, setError] = useState<string | null>(null);
+  /** Set when the server turned the email away, so the "Request access" link shows. */
+  const [serverDomainRejected, setServerDomainRejected] = useState(false);
+  const [accessForm, setAccessForm] = useState<AccessRequestKind | null>(null);
   /** True once the first sign-in request got no answer and we are retrying quietly. */
   const [serverWaking, setServerWaking] = useState(false);
   /** Guards, not copy, decide when Login may be tapped: during the server's rate-limit countdown another tap cannot help. */
@@ -202,6 +207,7 @@ export function Login() {
 
   const submitLogin = async () => {
     setError(null);
+    setServerDomainRejected(false);
     const normalizedEmail = email.trim().toLowerCase();
     if (!normalizedEmail) return;
     if (!isInstitutionalEmail(normalizedEmail)) {
@@ -225,6 +231,12 @@ export function Login() {
       }
       const { data, error: err, retryAfterSeconds } = outcome.result;
       if (err) {
+        if (err.code === "AUTH_DOMAIN_NOT_ALLOWED") {
+          setServerDomainRejected(true);
+          setError(ACCESS_COPY.otherDomainError);
+          setPhase("form");
+          return;
+        }
         let msg = err.message ?? err.code;
         if (err.code === "AUTH_RATE_LIMITED" && retryAfterSeconds != null) {
           const mins = Math.ceil(retryAfterSeconds / 60);
@@ -734,7 +746,9 @@ export function Login() {
       <Nav hideSignInLink hideSignOut />
       {renderAuthMarketingShell(
         <div className="auth-merged__card">
-          {googleConfig.status === "checking" ? (
+          {accessForm ? (
+            <AccessRequestForm kind={accessForm} initialEmail={email.trim()} onBack={() => setAccessForm(null)} />
+          ) : googleConfig.status === "checking" ? (
             <div className="login-sending" role="status" aria-live="polite" aria-busy="true">
               <div className="login-sending__spinner" aria-hidden />
               <p className="login-sending__line">Loading sign-in options…</p>
@@ -793,6 +807,7 @@ export function Login() {
               value={email}
               onChange={(e) => {
                 setEmail(e.target.value);
+                setServerDomainRejected(false);
               }}
               required
               aria-invalid={emailDomainInvalid}
@@ -805,6 +820,21 @@ export function Login() {
             <Button type="submit" variant="primary" style={{ width: "100%" }} disabled={rateLimitedUntil !== null || emailDomainInvalid}>
               Login
             </Button>
+            {emailDomainInvalid ? (
+              <p className="auth-merged__google-note">
+                {ACCESS_COPY.consumerLinkLead}{" "}
+                <button type="button" className="auth-merged__link" onClick={() => setAccessForm("institute_email_issue")}>
+                  {ACCESS_COPY.consumerLink}
+                </button>
+              </p>
+            ) : null}
+            {serverDomainRejected && !emailDomainInvalid ? (
+              <p className="auth-merged__google-note">
+                <button type="button" className="auth-merged__link" onClick={() => setAccessForm("access_request")}>
+                  {ACCESS_COPY.otherDomainLink}
+                </button>
+              </p>
+            ) : null}
           </form>
             </>
           )}
