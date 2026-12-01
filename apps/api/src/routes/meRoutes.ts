@@ -259,8 +259,8 @@ export const meRoutes: FastifyPluginAsync = async (app) => {
       const parsed = createLinkSchema.safeParse(request.body);
       if (!parsed.success) throw linkPayloadError(parsed.error);
 
-      const link = await app.linkService.createMyLink(request.actor.personId, parsed.data);
-      return reply.code(201).send({ link });
+      const { link, created } = await app.linkService.createMyLink(request.actor.personId, parsed.data);
+      return reply.code(created ? 201 : 200).send({ link });
     }
   );
 

@@ -21,12 +21,23 @@ function normalizeOptionalText(value: string | null | undefined): string | null 
   return trimmed.length > 0 ? trimmed : null;
 }
 
-function validateDateFormat(value: string | null): void {
+export function validateDateFormat(value: string | null): void {
   if (!value) {
     return;
   }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     throw new AppError(400, "OCCUPATION_BAD_DATE", "Dates must be in YYYY-MM-DD format.");
+  }
+  // The shape check alone passes impossible dates (2026-13-40), which then fail at the database
+  // as an unhandled 500. Reject them here with a clean 400 the app can present.
+  const [year, month, day] = value.split("-").map(Number);
+  const parsed = new Date(Date.UTC(year!, month! - 1, day!));
+  if (
+    parsed.getUTCFullYear() !== year ||
+    parsed.getUTCMonth() !== month! - 1 ||
+    parsed.getUTCDate() !== day
+  ) {
+    throw new AppError(400, "OCCUPATION_BAD_DATE", "Enter a real calendar date in YYYY-MM-DD format.");
   }
 }
 
@@ -79,6 +90,22 @@ export class OccupationService {
       endDate = null;
     }
     validateDateRange(startDate, endDate);
+
+    // A retried onboarding save re-posts occupations that already succeeded. Return the existing
+    // identical row instead of stacking duplicates (no dedupe constraint exists on the table).
+    const existing = await this.occupationRepo.findIdentical({
+      personId,
+      occupationTypeId: occupationType.id,
+      organizationId,
+      roleTitle,
+      description,
+      startDate,
+      endDate,
+      isCurrent
+    });
+    if (existing) {
+      return existing;
+    }
 
     return this.occupationRepo.create({
       personId,

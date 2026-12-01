@@ -72,6 +72,23 @@ export class LinkRepo {
     return row ? mapLink(row) : null;
   }
 
+  /** Finds the row the (person, lower(platform), lower(url)) unique index covers. */
+  async findByPersonPlatformUrl(personId: string, platform: string, url: string): Promise<ProfileLinkView | null> {
+    const result = await this.db.query<LinkRow>(
+      `
+      SELECT id, person_id, platform, url, label, created_at, updated_at
+      FROM profile_links
+      WHERE person_id = $1
+        AND lower(platform) = lower($2)
+        AND lower(url) = lower($3)
+      LIMIT 1
+      `,
+      [personId, platform, url]
+    );
+    const row = result.rows[0];
+    return row ? mapLink(row) : null;
+  }
+
   async create(input: CreateProfileLinkInput): Promise<ProfileLinkView> {
     const result = await this.db.query<LinkRow>(
       `

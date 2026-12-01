@@ -35,8 +35,15 @@ import {
 } from "../lib/postAudience.js";
 import type { EmailSender } from "./emailSender.js";
 
-function splitBulletinHeadlineAndDetails(raw: string): { headline: string; details: string } {
-  const lines = raw.trim().split(/\r?\n/);
+/**
+ * Hidden UI-category tag the web composer prepends to Wall posts (mirrors
+ * apps/web/src/lib/bulletinPostCardUtils.ts). It is metadata, not the visible headline, so it
+ * must be removed before the headline/details split or the tag defeats the headline limit.
+ */
+const BULLETIN_UI_CATEGORY_PREFIX = /^\s*\[\[cat:(careers|hiring|relocation|startups|guidance|general)\]\]\s*\n?/i;
+
+export function splitBulletinHeadlineAndDetails(raw: string): { headline: string; details: string } {
+  const lines = raw.replace(BULLETIN_UI_CATEGORY_PREFIX, "").trim().split(/\r?\n/);
   const idx = lines.findIndex((l) => l.trim().length > 0);
   if (idx < 0) return { headline: "", details: "" };
   const headlineRaw = lines[idx];
@@ -47,7 +54,7 @@ function splitBulletinHeadlineAndDetails(raw: string): { headline: string; detai
   };
 }
 
-function assertGeneralIntentcastHeadlineDetails(content: string, category: IntentcastCategory): void {
+export function assertGeneralIntentcastHeadlineDetails(content: string, category: IntentcastCategory): void {
   if (category === "hiring") return;
   const { headline, details } = splitBulletinHeadlineAndDetails(content);
   if (headline.length > BULLETIN_TITLE_MAX_CHARS) {
