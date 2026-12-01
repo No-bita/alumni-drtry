@@ -146,7 +146,7 @@ describe("Who can see this", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: /Batch/ }));
     expect(await screen.findByRole("alert")).toBeTruthy();
     expect(screen.getByRole("alert").textContent).toMatch(/nobody would see your post/);
-    await waitFor(() => expect(states.at(-1)).toEqual({ label: "2025 batch · Bengaluru", blocked: true }));
+    await waitFor(() => expect(states.at(-1)).toEqual({ label: "2025 batch · Bengaluru", blocked: true, pending: false }));
   });
 
   it("if the choices can't load, says so and leaves the post for everyone", async () => {

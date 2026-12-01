@@ -20,7 +20,7 @@ type Props = {
    * The label the post will carry (null = Everyone) and whether the picked audience reaches no one else
    * (the composer must not publish while blocked).
    */
-  onStateChange?: (state: { label: string | null; blocked: boolean }) => void;
+  onStateChange?: (state: { label: string | null; blocked: boolean; pending: boolean }) => void;
   disabled?: boolean;
   cityTarget?: { placeId: string; name: string };
 };
@@ -69,14 +69,17 @@ export function PostAudienceField({ value, onChange, onStateChange, disabled, ci
   const settled = !everyone && debouncedKey === choiceKey && preview.isSuccess;
   const sizeLine = audienceSizeLine(settled ? preview.data : undefined, everyone);
   const blocked = Boolean(settled && preview.data && !preview.data.everyone && preview.data.size === "none");
+  // A restricted audience whose size check hasn't answered yet (debounce running or request in
+  // flight). Publishing must wait for it (BUG-011): the server 422 backstop is not the interface.
+  const pending = !everyone && !settled;
 
   const o = useMemo(() => options.data && cityTarget ? { ...options.data, city: { available: true, value: cityTarget.name, reason: null } } : options.data, [options.data, cityTarget]);
   const label = settled && preview.data && !preview.data.everyone ? preview.data.label : choiceLabel(value, o);
   const reportedLabel = everyone ? null : label;
 
   useEffect(() => {
-    onStateChange?.({ label: reportedLabel, blocked });
-  }, [reportedLabel, blocked, onStateChange]);
+    onStateChange?.({ label: reportedLabel, blocked, pending });
+  }, [reportedLabel, blocked, pending, onStateChange]);
   const institutions = useMemo(() => {
     if (!o) return [];
     const own = o.institutions.filter((i) => i.key === o.ownInstitutionKey);

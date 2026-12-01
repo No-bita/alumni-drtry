@@ -117,6 +117,7 @@ function composeErrorField(message: string | null): ComposeErrorField {
     message.startsWith("Add why you're a fit") ||
     message.startsWith("Your fit answer") ||
     message.startsWith("Add a bit more detail") ||
+    message.startsWith("Add the details") ||
     message.startsWith("Details must")
   ) {
     return "details";
@@ -148,6 +149,7 @@ export type PostBulletinFlowHandle = PostBulletinFlowHandleShape;
 type BulletinStep = "compose" | "preview";
 
 const AUDIENCE_BLOCKED_MESSAGE = "No one else matches this audience yet. Remove a choice under Who can see this.";
+const AUDIENCE_PENDING_MESSAGE = "Still checking who can see this. Try again in a moment.";
 
 const INITIAL_CATEGORY: BulletinGeneralCategory = "guidance";
 
@@ -250,7 +252,7 @@ export const PostBulletinFlow = forwardRef<PostBulletinFlowHandle, PostBulletinF
     const [housingPhotoTip, setHousingPhotoTip] = useState(false);
     const [cityTarget, setCityTarget] = useState<{ placeId: string; name: string } | undefined>();
     const [audience, setAudience] = useState<AudienceChoice>(freshAudienceChoice);
-    const [audienceState, setAudienceState] = useState<{ label: string | null; blocked: boolean }>({ label: null, blocked: false });
+    const [audienceState, setAudienceState] = useState<{ label: string | null; blocked: boolean; pending: boolean }>({ label: null, blocked: false, pending: false });
 
     const composeHeadlineRef = useRef<HTMLInputElement>(null);
     const previewPanelRef = useRef<HTMLElement>(null);
@@ -546,6 +548,7 @@ export const PostBulletinFlow = forwardRef<PostBulletinFlowHandle, PostBulletinF
       if (!headlineOk) return "Add a headline (at least 3 characters).";
       const ht = headline.trim();
       const bt = body.trim();
+      if (!bt) return "Add the details.";
       if (ht.length > BULLETIN_TITLE_MAX_CHARS) {
         return `Headline must be at most ${BULLETIN_TITLE_MAX_CHARS} characters.`;
       }
@@ -570,22 +573,25 @@ export const PostBulletinFlow = forwardRef<PostBulletinFlowHandle, PostBulletinF
     ]);
 
     const goToPreview = useCallback(() => {
-      const err = validateCompose() ?? (audienceState.blocked ? AUDIENCE_BLOCKED_MESSAGE : null);
+      const err =
+        validateCompose() ??
+        (audienceState.pending ? AUDIENCE_PENDING_MESSAGE : audienceState.blocked ? AUDIENCE_BLOCKED_MESSAGE : null);
       if (err) {
         setError(err);
         return;
       }
       setError(null);
       setStep("preview");
-    }, [validateCompose, audienceState.blocked]);
+    }, [validateCompose, audienceState.blocked, audienceState.pending]);
 
     const goBackToCompose = useCallback(() => {
-      setError(null);
       setStep("compose");
     }, []);
 
     const publish = useCallback(async () => {
-      const err = validateCompose() ?? (audienceState.blocked ? AUDIENCE_BLOCKED_MESSAGE : null);
+      const err =
+        validateCompose() ??
+        (audienceState.pending ? AUDIENCE_PENDING_MESSAGE : audienceState.blocked ? AUDIENCE_BLOCKED_MESSAGE : null);
       if (err) {
         setError(err);
         return;
@@ -611,7 +617,7 @@ export const PostBulletinFlow = forwardRef<PostBulletinFlowHandle, PostBulletinF
       void queryClient.invalidateQueries({ queryKey: queryKeys.intentcasts.detail(data.intentcast.id) });
       onPublishSuccess?.(data.intentcast);
       closeFlow();
-    }, [audience, audienceState.blocked, category, careersPreset, closeFlow, composedContent, kind, onPublishSuccess, placeId, queryClient, topCategory, validateCompose]);
+    }, [audience, audienceState.blocked, audienceState.pending, category, careersPreset, closeFlow, composedContent, kind, onPublishSuccess, placeId, queryClient, topCategory, validateCompose]);
 
     const myCity = auth.status === "authenticated" ? auth.myProfile?.residenceCity?.trim() || null : null;
 
@@ -619,6 +625,10 @@ export const PostBulletinFlow = forwardRef<PostBulletinFlowHandle, PostBulletinF
     const publishHiring = useCallback(async () => {
       setHiringAttempted(true);
       if (hiringProblems(hiringDraft).length > 0) return;
+      if (audienceState.pending) {
+        setError(AUDIENCE_PENDING_MESSAGE);
+        return;
+      }
       if (audienceState.blocked) {
         setError(AUDIENCE_BLOCKED_MESSAGE);
         return;
@@ -653,7 +663,7 @@ export const PostBulletinFlow = forwardRef<PostBulletinFlowHandle, PostBulletinF
           ? { request: asked.data.request, note: null }
           : { request: null, note: asked.error?.message ?? "Your post is on the Wall, but we couldn't ask alumni privately. Try again later." }
       );
-    }, [audience, audienceState.blocked, closeFlow, hiringDraft, myCity, onPublishSuccess, placeId, queryClient]);
+    }, [audience, audienceState.blocked, audienceState.pending, closeFlow, hiringDraft, myCity, onPublishSuccess, placeId, queryClient]);
 
     const errorField = composeErrorField(error);
 
@@ -751,6 +761,7 @@ export const PostBulletinFlow = forwardRef<PostBulletinFlowHandle, PostBulletinF
         title={careersHubFlow ? undefined : "Post to the Wall"}
         hideSteps={!careersHubFlow}
         blurOverlay={!careersHubFlow}
+        closeDisabled={submitting}
       >
         <div className="career-hiring-flow__layout career-hiring-flow__layout--review">
           <div className="career-hiring-flow__main ds-surface-card">
@@ -1014,7 +1025,7 @@ export const PostBulletinFlow = forwardRef<PostBulletinFlowHandle, PostBulletinF
               </div>
             ) : null}
 
-            {error && errorField === null ? (
+            {error && (errorField === null || step === "preview") ? (
               <p className="career-hiring-flow__error" role="alert">
                 {error}
               </p>
@@ -1023,7 +1034,7 @@ export const PostBulletinFlow = forwardRef<PostBulletinFlowHandle, PostBulletinF
             {step === "preview" ? (
               <>
                 <FormActions
-                  secondary={{ label: careersHubFlow ? "Back" : "Edit", onClick: goBackToCompose }}
+                  secondary={{ label: careersHubFlow ? "Back" : "Edit", disabled: submitting, onClick: goBackToCompose }}
                   primary={{ label: submitting ? "Publishing…" : publishLabel, disabled: submitting, onClick: () => void publish() }}
                 />
                 <p className="career-hiring-flow__publish-note">Your post will go live instantly.</p>

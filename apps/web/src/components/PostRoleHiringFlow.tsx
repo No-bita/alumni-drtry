@@ -44,6 +44,7 @@ type HiringEssentialShakeField = "roleTitle" | "company" | "location" | "employm
 const SHAKE_ANIMATION_SUBSTR = "career-hiring-flow-field-shake";
 
 const AUDIENCE_BLOCKED_MESSAGE = "No one else matches this audience yet. Remove a choice under Who can see this.";
+const AUDIENCE_PENDING_MESSAGE = "Still checking who can see this. Try again in a moment.";
 
 const INITIAL_HIRING_FORM = {
   kind: "" as "" | "ask" | "offer" | "invitation",
@@ -110,7 +111,7 @@ export const PostRoleHiringFlow = forwardRef<PostRoleHiringFlowHandle, PostRoleH
     const [submitting, setSubmitting] = useState(false);
     /** Who can see the post: Everyone each time the composer opens; fixed once posted. */
     const [audience, setAudience] = useState<AudienceChoice>(freshAudienceChoice);
-    const [audienceState, setAudienceState] = useState<{ label: string | null; blocked: boolean }>({ label: null, blocked: false });
+    const [audienceState, setAudienceState] = useState<{ label: string | null; blocked: boolean; pending: boolean }>({ label: null, blocked: false, pending: false });
     const [shakeEssentialFields, setShakeEssentialFields] = useState<HiringEssentialShakeField[]>([]);
 
     const composeFirstFieldRef = useRef<HTMLInputElement>(null);
@@ -231,6 +232,10 @@ export const PostRoleHiringFlow = forwardRef<PostRoleHiringFlowHandle, PostRoleH
         setHiringError("Add a role summary (at least 10 characters) before preview.");
         return;
       }
+      if (audienceState.pending) {
+        setHiringError(AUDIENCE_PENDING_MESSAGE);
+        return;
+      }
       if (audienceState.blocked) {
         setHiringError(AUDIENCE_BLOCKED_MESSAGE);
         return;
@@ -238,7 +243,7 @@ export const PostRoleHiringFlow = forwardRef<PostRoleHiringFlowHandle, PostRoleH
       setHiringError(null);
       setShakeEssentialFields([]);
       setHiringStep("preview");
-    }, [audienceState.blocked, essentialsValid, hiringForm.kind, hiringForm.company, hiringForm.location, hiringForm.roleTitle, hiringForm.employmentType, hiringForm.summary]);
+    }, [audienceState.blocked, audienceState.pending, essentialsValid, hiringForm.kind, hiringForm.company, hiringForm.location, hiringForm.roleTitle, hiringForm.employmentType, hiringForm.summary]);
 
     const goBackToCompose = useCallback(() => {
       setHiringError(null);
@@ -266,12 +271,16 @@ export const PostRoleHiringFlow = forwardRef<PostRoleHiringFlowHandle, PostRoleH
         setHiringError(`Post is too long — shorten details (max ${BULLETIN_POST_MAX_LENGTH} characters).`);
         return;
       }
-      setHiringError(null);
-      setSubmitting(true);
+      if (audienceState.pending) {
+        setHiringError(AUDIENCE_PENDING_MESSAGE);
+        return;
+      }
       if (audienceState.blocked) {
         setHiringError(AUDIENCE_BLOCKED_MESSAGE);
         return;
       }
+      setHiringError(null);
+      setSubmitting(true);
       const { data, error: apiErr } = await api.post<{ intentcast: IntentcastFeedItem }>("/v1/intentcasts", {
         category: "hiring",
         content,
@@ -290,7 +299,7 @@ export const PostRoleHiringFlow = forwardRef<PostRoleHiringFlowHandle, PostRoleH
       setHiringStep("compose");
       setHiringForm({ ...INITIAL_HIRING_FORM });
       setAudience(freshAudienceChoice());
-    }, [audience, audienceState.blocked, hiringForm, onPublishSuccess, queryClient]);
+    }, [audience, audienceState.blocked, audienceState.pending, hiringForm, onPublishSuccess, queryClient]);
 
     useImperativeHandle(
       ref,
@@ -311,6 +320,7 @@ export const PostRoleHiringFlow = forwardRef<PostRoleHiringFlowHandle, PostRoleH
         stepsAriaLabel="Hiring flow steps"
         closeAriaLabel="Close hiring flow"
         composeStepLabel="Write"
+        closeDisabled={submitting}
       >
           <div className="career-hiring-flow__layout career-hiring-flow__layout--review">
             <div className="career-hiring-flow__main ds-surface-card">

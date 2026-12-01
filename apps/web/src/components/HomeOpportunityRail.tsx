@@ -17,6 +17,7 @@ import { isFeedEmpty } from "../lib/emptyFeedDefense";
 import { IntentcastActivityRowsList, type CareerFeedRowModel } from "./CareerIntentFeedRows";
 import { useWallShareTarget } from "../hooks/useWallShareTarget";
 import { LineIcon } from "./LineIcon";
+import { Button } from "./Button";
 import "../styles/hub-cards.css";
 
 export type HomeOpportunityCategory = HomeOpportunityFeedLane | "all" | "replies";
@@ -55,6 +56,12 @@ type HomeOpportunityRailProps = {
   canManageWallPins?: boolean;
   bulletinRepliesFeed?: ReceivedBulletinRepliesFeedResponse;
   bulletinRepliesLoading?: boolean;
+  /** Older posts exist on the server beyond the loaded pages (BUG-006). */
+  opportunitiesHasMore?: boolean;
+  /** The next page request is in flight. */
+  opportunitiesLoadingMore?: boolean;
+  /** Fetch the next page of older posts. */
+  onLoadMoreOpportunities?: () => void;
   /** Unused: the tiles start every post. Kept optional so callers need no change. */
   onPost?: () => void;
 };
@@ -125,6 +132,9 @@ export function HomeOpportunityRail({
   canManageWallPins = false,
   bulletinRepliesFeed,
   bulletinRepliesLoading = false,
+  opportunitiesHasMore = false,
+  opportunitiesLoadingMore = false,
+  onLoadMoreOpportunities,
 }: HomeOpportunityRailProps) {
   const queryClient = useQueryClient();
   // Opened from a shared post link (#wall-<id>): find it, scroll to it, mark it "Shared with you".
@@ -135,9 +145,8 @@ export function HomeOpportunityRail({
     ensureVisible: showAllPosts,
   });
   const showingReplies = activeCategory === "replies";
-  const filteredIntentcasts = (
-    showingReplies ? [] : activeCategory === "all" ? intentcasts : intentcasts.filter((ic) => intentcastHomeLane(ic) === activeCategory)
-  ).slice(0, HOME_OPPORTUNITY_RAIL_PAGE_SIZE);
+  const filteredIntentcasts =
+    showingReplies ? [] : activeCategory === "all" ? intentcasts : intentcasts.filter((ic) => intentcastHomeLane(ic) === activeCategory);
 
   const wallPins = new Map(filteredIntentcasts.filter((ic) => ic.wallPinnedAt).map((ic) => [ic.id, ic.wallPinnedAt!]));
   const [pinBusy, setPinBusy] = useState(false);
@@ -231,6 +240,11 @@ export function HomeOpportunityRail({
       {share.notice ? (
         <p role="status" className="home-ideal__opportunity-rail-error wall-share-notice">
           {share.notice}{" "}
+          {share.retry ? (
+            <button type="button" className="wall-share-notice__dismiss" onClick={share.retry}>
+              Try again
+            </button>
+          ) : null}{" "}
           <button type="button" className="wall-share-notice__dismiss" onClick={share.dismissNotice}>
             Dismiss
           </button>
@@ -295,7 +309,17 @@ export function HomeOpportunityRail({
             deleteSubmittingId={deleteSubmittingId}
             onRequestDelete={setDeleteConfirmId}
           />
-
+          {activeCategory === "all" && opportunitiesHasMore ? (
+            <div className="home-ideal__opportunity-feed-more">
+              <Button
+                variant="secondary"
+                onClick={() => onLoadMoreOpportunities?.()}
+                disabled={opportunitiesLoadingMore}
+              >
+                {opportunitiesLoadingMore ? "Loading…" : "Show older posts"}
+              </Button>
+            </div>
+          ) : null}
         </div>
       )}
       </div>
