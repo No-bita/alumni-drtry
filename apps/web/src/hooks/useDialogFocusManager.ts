@@ -1,9 +1,11 @@
-import { useEffect, type RefObject } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 
 type UseDialogFocusManagerOptions = {
   open: boolean;
   containerRef: RefObject<HTMLElement | null>;
   onClose?: () => void;
+  /** Element to focus on open instead of the first focusable one. */
+  initialFocusRef?: RefObject<HTMLElement | null>;
 };
 
 const FOCUSABLE_SELECTOR = [
@@ -25,7 +27,14 @@ export function useDialogFocusManager({
   open,
   containerRef,
   onClose,
+  initialFocusRef,
 }: UseDialogFocusManagerOptions): void {
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
   useEffect(() => {
     if (!open) return;
 
@@ -44,11 +53,13 @@ export function useDialogFocusManager({
       container.focus();
     };
 
-    const timer = window.setTimeout(focusFirst, 0);
+    const initial = initialFocusRef?.current;
+    if (initial) initial.focus();
+    const timer = initial ? undefined : window.setTimeout(focusFirst, 0);
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        onClose?.();
+        onCloseRef.current?.();
         return;
       }
       if (event.key !== "Tab") return;
@@ -80,11 +91,11 @@ export function useDialogFocusManager({
 
     document.addEventListener("keydown", onKeyDown);
     return () => {
-      window.clearTimeout(timer);
+      if (timer !== undefined) window.clearTimeout(timer);
       document.removeEventListener("keydown", onKeyDown);
       if (previousFocus && document.contains(previousFocus)) {
         previousFocus.focus();
       }
     };
-  }, [open, containerRef, onClose]);
+  }, [open, containerRef, initialFocusRef]);
 }

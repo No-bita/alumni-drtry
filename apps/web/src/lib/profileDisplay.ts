@@ -55,7 +55,8 @@ function formatOccupationMonthYear(iso: string | null | undefined): string | nul
     const year = raw.slice(0, 4);
     return year || null;
   }
-  return new Date(parsed).toLocaleDateString("en-US", { month: "short", year: "numeric" });
+  // Stored as a calendar month at UTC midnight; format in UTC so the month never shifts by viewer timezone.
+  return new Date(parsed).toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
 }
 
 export function formatOccupationPeriod(occ: OccupationView): string {
@@ -87,7 +88,10 @@ function parseOccupationDate(iso: string | null | undefined): Date | null {
   const raw = iso?.trim();
   if (!raw) return null;
   const parsed = Date.parse(raw);
-  return Number.isFinite(parsed) ? new Date(parsed) : null;
+  if (!Number.isFinite(parsed)) return null;
+  const d = new Date(parsed);
+  // Rebuild as a local calendar date so month maths matches the stored UTC month.
+  return new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
 }
 
 /** Short employment type label (e.g. "Full-time"). */

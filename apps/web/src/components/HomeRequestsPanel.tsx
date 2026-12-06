@@ -9,6 +9,7 @@ import { useNotificationsList } from "../lib/notificationsQueries";
 import { queryKeys } from "../lib/queryKeys";
 import { firstName, personLine, requestRows, rowMeta, type RequestRow } from "../lib/requestsForYou";
 import { useBrokerAsks } from "../hooks/useBrokerAsks";
+import { useDialogFocusManager } from "../hooks/useDialogFocusManager";
 import { Avatar } from "./Avatar";
 import { Button } from "./Button";
 import { ConversationLink } from "./broker/BrokerSections";
@@ -201,10 +202,9 @@ function RequestDetail({
   onClose: () => void;
   onAnswer: (action: "accept" | "decline") => void;
 }) {
+  const dialogRef = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
-  useEffect(() => {
-    titleRef.current?.focus();
-  }, []);
+  useDialogFocusManager({ open: true, containerRef: dialogRef, onClose, initialFocusRef: titleRef });
   const first = firstName(row.person.name);
   const titleId = `request-${row.key.replace(":", "-")}`;
   const who = personLine(row.person);
@@ -215,13 +215,12 @@ function RequestDetail({
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       className="home-request-detail home-request-detail--dialog"
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") onClose();
-      }}
     >
       <div className="home-request-detail__top">
         <button type="button" className="home-request-detail__close" aria-label="Close request" onClick={onClose}>
