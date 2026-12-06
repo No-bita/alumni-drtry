@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useLocation } from "react-router-dom";
 import { useAuth } from "../contexts/AuthContext";
+import { useDialogFocusManager } from "../hooks/useDialogFocusManager";
 import { trackBetaUsageEvent } from "../lib/betaAnalytics";
 import { isShownNotification, useMarkAllNotificationsSeen, useNotificationsList } from "../lib/notificationsQueries";
 import { NotificationsList } from "./NotificationsList";
@@ -44,9 +45,12 @@ export function GlobalNotificationsWidget() {
     return () => window.removeEventListener("notifications:open", onOpen as EventListener);
   }, [location.pathname]);
 
-  if (!authenticated || hiddenOnRoutes || !isOpen) return null;
+  const close = useCallback(() => setOpenPathname(null), []);
+  const panelRef = useRef<HTMLElement>(null);
+  const panelOpen = authenticated && !hiddenOnRoutes && isOpen;
+  useDialogFocusManager({ open: panelOpen, containerRef: panelRef, onClose: close });
 
-  const close = () => setOpenPathname(null);
+  if (!panelOpen) return null;
   const hasUnseen = items.some((item) => item.unseen);
 
   return (
@@ -58,6 +62,8 @@ export function GlobalNotificationsWidget() {
         onClick={close}
       />
       <section
+        ref={panelRef}
+        tabIndex={-1}
         className="global-notifications-widget__panel"
         role="dialog"
         aria-modal="true"

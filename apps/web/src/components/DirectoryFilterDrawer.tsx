@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef } from "react";
+import { useId, useRef } from "react";
 import { useBodyScrollLock } from "../hooks/useBodyScrollLock";
+import { useDialogFocusManager } from "../hooks/useDialogFocusManager";
 
 type DirectoryFilterDrawerProps = {
   open: boolean;
@@ -13,22 +14,7 @@ export function DirectoryFilterDrawer({ open, onClose, title, children }: Direct
   const panelRef = useRef<HTMLDivElement>(null);
   useBodyScrollLock(open);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
-
-  useEffect(() => {
-    if (!open) return;
-    const t = window.setTimeout(() => {
-      panelRef.current?.querySelector<HTMLElement>("button, [href], select, input")?.focus();
-    }, 0);
-    return () => window.clearTimeout(t);
-  }, [open]);
+  useDialogFocusManager({ open, containerRef: panelRef, onClose });
 
   if (!open) return null;
 
@@ -41,6 +27,7 @@ export function DirectoryFilterDrawer({ open, onClose, title, children }: Direct
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        tabIndex={-1}
       >
         <header className="directory-drawer__header">
           <h2 id={titleId} className="directory-drawer__title">
