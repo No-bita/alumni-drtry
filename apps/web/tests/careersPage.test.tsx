@@ -46,7 +46,11 @@ function world(w: World = {}) {
   };
   apiGet.mockImplementation(async (path: string) => {
     if (path === "/v1/careers/referral-companies") return { companies: w.companies ?? [] };
-    if (path === "/v1/broker-requests/referral-companies") return { companies: w.companies ?? [] };
+    if (path.startsWith("/v1/broker-requests/referral-companies?q=")) {
+      // Names only, for what was typed (the referral flow never shows counts).
+      const q = decodeURIComponent(path.split("?q=")[1] ?? "").toLowerCase();
+      return { companies: (w.companies ?? []).map((c) => c.company).filter((c) => c.toLowerCase().includes(q)) };
+    }
     if (path === "/v1/contact-requests/sent") return { requests: (w.sent ?? []).map((n) => ({ recipientPersonId: "r", message: "m", recipientContactShared: null, respondedAt: null, ...n })) };
     if (path === "/v1/contact-requests/inbox") return { requests: Array.from({ length: w.inbox ?? 0 }, (_, i) => ({ id: `i${i}` })) };
     if (path === "/v1/careers/my-company-demand") return { demand: w.demand ?? null };
@@ -144,7 +148,9 @@ describe("Careers page", () => {
     const chip = screen.getByRole("button", { name: "Get a referral" }); chip.focus(); fireEvent.click(chip);
     const company = screen.getByRole("combobox");
     fireEvent.focus(company);
-    await screen.findByRole("option", { name: "Razorpay · 2 alumni" });
+    expect(screen.queryByRole("option")).toBeNull(); // no companies until something is typed
+    fireEvent.change(company, { target: { value: "Raz" } });
+    await screen.findByRole("option", { name: "Razorpay" });
     fireEvent.keyDown(company, { key: "ArrowDown" });
     fireEvent.keyDown(company, { key: "Enter" });
     expect((company as HTMLInputElement).value).toBe("Razorpay");

@@ -54,8 +54,12 @@ export function NotificationsList({ items, onNavigate, activationTarget }: Notif
 
     // A yes or a new message opens that request's conversation directly, even from the quick view:
     // the inbox has nothing more to show for it.
-    if (item.kind === "broker_request_connected" || item.kind === "broker_message_received") {
+    if (item.kind === "broker_request_connected") {
       navigate(conversationPath(item.requestId));
+      return;
+    }
+    if (item.kind === "broker_message_received") {
+      navigate(conversationPath(item.requestId, item.withPersonId ?? null));
       return;
     }
 
@@ -407,7 +411,14 @@ function NotificationListItem({
     }
     case "broker_message_received": {
       const name = shortName(displayName(item.counterpartFullName));
-      const about = item.requestKind === "referral" ? `about the referral at ${item.company}` : "about the hiring request";
+      const about =
+        item.requestKind === "referral"
+          ? `about the referral at ${item.company}`
+          : item.requestKind === "hiring"
+            ? "about the hiring request"
+            : item.title
+              ? `about "${item.title}"`
+              : "about a request";
       const sent = item.unreadCount > 1 ? `sent you ${item.unreadCount} messages` : "sent you a message";
       return (
         <>

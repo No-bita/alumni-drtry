@@ -1,9 +1,9 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import { useBodyScrollLock } from "../../hooks/useBodyScrollLock";
 import { useDialogFocusManager } from "../../hooks/useDialogFocusManager";
-import { alumniCount, brokerKeys, fetchReferralCompaniesAll, referralEligible, type BrokerRequest } from "../../lib/broker";
+import { alumniCount, brokerKeys, referralEligible, searchReferralCompanies, type BrokerRequest } from "../../lib/broker";
 import { JOB_FUNCTIONS, JOB_FUNCTION_LABELS, type JobFunction } from "../../lib/jobFunctions";
 import { lengthCounter, NOTE_FIT_MAX, NOTE_FIT_MIN, NOTE_SHORT_FIELD_MAX, referralDetails, referralProblems } from "../../lib/noteForm";
 import { queryKeys } from "../../lib/queryKeys";
@@ -23,10 +23,14 @@ type Eligibility = { state: "idle" } | { state: "checking" } | { state: "ok"; co
 
 const FUNCTION_OPTIONS = JOB_FUNCTIONS.map((f) => ({ value: f, label: JOB_FUNCTION_LABELS[f] }));
 
+/** Wait this long after the last keystroke before searching companies. */
+const COMPANY_SEARCH_DELAY_MS = 200;
+
 /**
- * Get a referral (brokered, the default): pick the company, tap your function, add the opening and why
+ * Get a referral (brokered, the default): type the company, tap your function, add the opening and why
  * you're a fit. Alma Mater asks every alum at that company for you and connects you with the first who
- * says yes. Each answer appears only after the one before it.
+ * says yes. Each answer appears only after the one before it. Company names appear only once something
+ * is typed, and never with how many alumni work there (approved).
  */
 export function ReferralRequestFlow({ onClose, initialCompany = "" }: Props) {
   const titleId = useId();
@@ -48,11 +52,20 @@ export function ReferralRequestFlow({ onClose, initialCompany = "" }: Props) {
   useBodyScrollLock(true);
   useDialogFocusManager({ open: true, containerRef: dialog, onClose: sending ? undefined : onClose });
 
-  const companies = useQuery({ queryKey: brokerKeys.companies(), queryFn: ({ signal }) => fetchReferralCompaniesAll(signal) });
-  const options = useMemo(() => {
-    const q = company.trim().toLocaleLowerCase();
-    return (companies.data ?? []).filter((c) => c.company.toLocaleLowerCase().includes(q)).slice(0, 20);
-  }, [companies.data, company]);
+  // Suggestions for what's typed (searched on the server, after a short pause). Nothing before typing.
+  const [query, setQuery] = useState(initialCompany.trim());
+  useEffect(() => {
+    const t = window.setTimeout(() => setQuery(company.trim()), COMPANY_SEARCH_DELAY_MS);
+    return () => window.clearTimeout(t);
+  }, [company]);
+  const companies = useQuery({
+    queryKey: brokerKeys.companies(query.toLocaleLowerCase()),
+    queryFn: ({ signal }) => searchReferralCompanies(query, signal),
+    enabled: query.length > 0,
+    placeholderData: keepPreviousData,
+    staleTime: 60_000,
+  });
+  const options = company.trim() ? (companies.data ?? []) : [];
   const showing = open && options.length > 0;
 
   // Told before sending: how many alumni at this company would be asked (checked as you type, briefly
@@ -102,7 +115,7 @@ export function ReferralRequestFlow({ onClose, initialCompany = "" }: Props) {
       setActive((i) => (event.key === "ArrowDown" ? (i + 1) % options.length : i <= 0 ? options.length - 1 : i - 1));
     } else if (event.key === "Enter" && showing && active >= 0) {
       event.preventDefault();
-      choose(options[active]!.company);
+      choose(options[active]!);
     }
   };
 
@@ -153,7 +166,7 @@ export function ReferralRequestFlow({ onClose, initialCompany = "" }: Props) {
                   value={company}
                   maxLength={NOTE_SHORT_FIELD_MAX}
                   autoComplete="off"
-                  placeholder="Type or choose a company"
+                  placeholder="Type a company"
                   onFocus={() => setOpen(true)}
                   onBlur={() => { setOpen(false); setActive(-1); }}
                   onChange={(e) => { setCompany(e.target.value); setOpen(true); setActive(-1); }}
@@ -161,9 +174,9 @@ export function ReferralRequestFlow({ onClose, initialCompany = "" }: Props) {
                 />
                 {showing ? (
                   <ul id={listId} role="listbox" aria-label="Companies where alumni work" className="referral-discovery__options">
-                    {options.map((o, i) => (
-                      <li id={`${listId}-${i}`} key={o.company} role="option" aria-selected={active === i} onPointerDown={(e) => e.preventDefault()} onClick={() => choose(o.company)}>
-                        {o.company} · {alumniCount(o.alumni)}
+                    {options.map((name, i) => (
+                      <li id={`${listId}-${i}`} key={name} role="option" aria-selected={active === i} onPointerDown={(e) => e.preventDefault()} onClick={() => choose(name)}>
+                        {name}
                       </li>
                     ))}
                   </ul>
@@ -178,7 +191,7 @@ export function ReferralRequestFlow({ onClose, initialCompany = "" }: Props) {
                   : eligibility.state === "ok"
                     ? eligibility.count > 0
                       ? `We'll ask ${alumniCount(eligibility.count)} at ${eligibility.company}.`
-                      : `No alumni at ${eligibility.company} on Alma Mater yet. Try a related company.`
+                      : `No alumni we can ask at ${eligibility.company} yet. Try a related company.`
                     : ""}
             </p>
 

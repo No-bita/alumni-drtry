@@ -4,21 +4,39 @@ import { assertApiGet } from "./assertApiGet";
 import { EXPERIENCE_BAND_LABELS, JOB_FUNCTION_LABELS, type ExperienceBand, type JobFunction } from "./jobFunctions";
 
 /**
- * Brokered requests: say what you need once; Alma Mater asks every eligible alum on your behalf and
- * connects you with the first who says yes. Referrals always work this way; hiring posts can opt in.
+ * Requests, routed by Alma Mater (there is no Wall). Say what you need once and we reach the right
+ * alumni for you:
+ * - brokered (referral, hiring): we ask each eligible alum and connect you with the first who says yes;
+ * - shown (Build a business, Something else): it appears in the matching alumni's Opportunities for
+ *   you, and anyone who can help taps "I can help", which opens a conversation with you.
  */
-export type BrokerKind = "referral" | "hiring";
+export type BrokerKind = "referral" | "hiring" | "startups" | "general";
+export type ShownKind = "startups" | "general";
+export type BrokerDeliveryMode = "brokered" | "shown";
+
+/** Someone who offered help on your shown request, with your conversation with them. */
+export type BrokerResponder = {
+  personId: string;
+  fullName: string | null;
+  respondedAt: string;
+  conversation: BrokerConversationSummary | null;
+};
 
 /** GET /v1/broker-requests: the viewer's own requests (never who was asked). */
 export type BrokerRequest = {
   id: string;
   kind: BrokerKind;
-  company: string;
-  jobFunction: JobFunction;
+  deliveryMode: BrokerDeliveryMode;
+  /** Brokered requests only. */
+  company: string | null;
+  jobFunction: JobFunction | null;
   experienceBand: ExperienceBand | null;
   roleTitle: string | null;
   jobUrl: string | null;
-  status: "open" | "connected" | "expired";
+  /** Shown requests: your headline. */
+  title: string | null;
+  message: string;
+  status: "open" | "connected" | "expired" | "closed";
   askedCount: number;
   seenCount: number;
   createdAt: string;
@@ -26,10 +44,28 @@ export type BrokerRequest = {
   firstSeenAt: string | null;
   connectedAt: string | null;
   expiredAt: string | null;
+  closedAt: string | null;
   intentcastId: string | null;
   /** Who said yes: name and profile only. No contact is shared; you talk in the conversation. */
   connection: { personId: string; fullName: string | null } | null;
   /** Once connected: the way into your conversation with them. */
+  conversation: BrokerConversationSummary | null;
+  /** Shown requests: everyone who offered help, newest first, each with their own conversation. */
+  responders: BrokerResponder[];
+};
+
+/** GET /v1/broker-requests/for-you: a shown request the platform targeted at you (Opportunities for you). */
+export type BrokerOpportunity = {
+  requestId: string;
+  kind: ShownKind;
+  title: string;
+  message: string;
+  shownAt: string;
+  expiresAt: string;
+  asker: { personId: string; fullName: string | null; institutionName: string | null; batchYear: number | null; departmentCode: string | null };
+  /** When you offered help (null until you do). */
+  respondedAt: string | null;
+  /** Once you offered help: your conversation with the asker. */
   conversation: BrokerConversationSummary | null;
 };
 
@@ -48,12 +84,16 @@ export type BrokerConversationSummary = {
 /** GET /v1/broker-requests/:id/conversation: the asker and the helper who said yes, nobody else. */
 export type BrokerConversation = BrokerConversationSummary & {
   requestId: string;
+  /** The helper in this conversation (the asker opens a shown request's conversations by helper). */
+  helperPersonId: string;
   role: "asker" | "helper";
   counterpart: { personId: string; fullName: string | null; departmentCode: string | null; batchYear: number | null; institutionName?: string | null };
   request: {
     kind: BrokerKind;
-    company: string;
-    jobFunction: JobFunction;
+    deliveryMode: BrokerDeliveryMode;
+    company: string | null;
+    jobFunction: JobFunction | null;
+    title: string | null;
     experienceBand: ExperienceBand | null;
     roleTitle: string | null;
     jobUrl: string | null;
@@ -72,7 +112,7 @@ export type BrokerMessage = { id: string; mine: boolean; body: string; createdAt
 export type BrokerAsk = {
   askId: string;
   requestId: string;
-  kind: BrokerKind;
+  kind: "referral" | "hiring";
   status: "asked" | "accepted" | "declined" | "withdrawn";
   requestStatus: "open" | "connected" | "expired";
   askedAt: string;
@@ -94,8 +134,9 @@ export const brokerKeys = {
   all: ["broker"] as const,
   requests: () => ["broker", "requests"] as const,
   asks: () => ["broker", "asks"] as const,
-  companies: () => ["broker", "referral-companies"] as const,
-  conversation: (requestId: string) => ["broker", "conversation", requestId] as const,
+  companies: (query: string) => ["broker", "referral-companies", query] as const,
+  opportunities: () => ["broker", "opportunities"] as const,
+  conversation: (requestId: string, withPersonId: string | null = null) => ["broker", "conversation", requestId, withPersonId ?? ""] as const,
 };
 
 export async function fetchBrokerRequests(signal: AbortSignal): Promise<BrokerRequest[]> {
@@ -106,8 +147,34 @@ export async function fetchBrokerAsks(signal: AbortSignal): Promise<BrokerAsk[]>
   return (await assertApiGet<{ asks: BrokerAsk[] }>("/v1/broker-asks", signal)).asks;
 }
 
-export async function fetchReferralCompaniesAll(signal: AbortSignal): Promise<Array<{ company: string; alumni: number }>> {
-  return (await assertApiGet<{ companies: Array<{ company: string; alumni: number }> }>("/v1/broker-requests/referral-companies", signal)).companies;
+/** Company names for what was typed in the referral flow (none before typing; never alumni counts). */
+export async function searchReferralCompanies(query: string, signal: AbortSignal): Promise<string[]> {
+  const q = query.trim();
+  if (!q) return [];
+  return (await assertApiGet<{ companies: string[] }>(`/v1/broker-requests/referral-companies?q=${encodeURIComponent(q)}`, signal)).companies;
+}
+
+export async function fetchBrokerOpportunities(signal: AbortSignal): Promise<BrokerOpportunity[]> {
+  return (await assertApiGet<{ opportunities: BrokerOpportunity[] }>("/v1/broker-requests/for-you", signal)).opportunities;
+}
+
+/** "We'll show this to N" before sending a shown request (or Ask needs a company, role or topic). */
+export function shownAudiencePreview(kind: ShownKind, title: string, message: string, signal?: AbortSignal) {
+  return api.post<{ count: number; needsDetail: boolean }>("/v1/broker-requests/audience-preview", { kind, title, message }, { signal });
+}
+
+export function createShownRequest(kind: ShownKind, title: string, message: string) {
+  return api.post<{ request: BrokerRequest }>("/v1/broker-requests", { kind, title: title.trim(), message: message.trim() });
+}
+
+/** "I can help" with your first message: opens your conversation with the asker. */
+export function offerHelp(requestId: string, message: string) {
+  return api.post<{ requestId: string }>(`/v1/broker-requests/${requestId}/help`, { message });
+}
+
+/** Close your shown request: it leaves everyone's Opportunities for you; conversations stay. */
+export function closeShownRequest(requestId: string) {
+  return api.post<{ request: BrokerRequest }>(`/v1/broker-requests/${requestId}/close`, {});
 }
 
 export function referralEligible(company: string, signal?: AbortSignal) {
@@ -118,26 +185,36 @@ export function hiringEligible(jobFunction: JobFunction, experience: ExperienceB
   return api.get<{ count: number }>(`/v1/broker-requests/hiring-eligible?jobFunction=${jobFunction}&experience=${experience}`, { signal });
 }
 
-export async function fetchBrokerConversation(requestId: string, signal: AbortSignal): Promise<BrokerConversation> {
-  return (await assertApiGet<{ conversation: BrokerConversation }>(`/v1/broker-requests/${requestId}/conversation`, signal)).conversation;
+/** ?with=<helper> when the asker opens one helper's conversation on a shown request. */
+const withQuery = (withPersonId: string | null) => (withPersonId ? `?with=${encodeURIComponent(withPersonId)}` : "");
+
+export async function fetchBrokerConversation(requestId: string, withPersonId: string | null, signal: AbortSignal): Promise<BrokerConversation> {
+  return (await assertApiGet<{ conversation: BrokerConversation }>(`/v1/broker-requests/${requestId}/conversation${withQuery(withPersonId)}`, signal))
+    .conversation;
 }
 
-export function sendBrokerMessage(requestId: string, body: string) {
-  return api.post<{ message: BrokerMessage }>(`/v1/broker-requests/${requestId}/conversation/messages`, { body });
+export function sendBrokerMessage(requestId: string, body: string, withPersonId: string | null = null) {
+  return api.post<{ message: BrokerMessage }>(`/v1/broker-requests/${requestId}/conversation/messages${withQuery(withPersonId)}`, { body });
 }
 
-export function markBrokerConversationRead(requestId: string) {
-  return api.post(`/v1/broker-requests/${requestId}/conversation/read`, {});
+export function markBrokerConversationRead(requestId: string, withPersonId: string | null = null) {
+  return api.post(`/v1/broker-requests/${requestId}/conversation/read${withQuery(withPersonId)}`, {});
 }
 
-export function closeBrokerConversation(requestId: string) {
-  return api.post(`/v1/broker-requests/${requestId}/conversation/close`, {});
+export function closeBrokerConversation(requestId: string, withPersonId: string | null = null) {
+  return api.post(`/v1/broker-requests/${requestId}/conversation/close${withQuery(withPersonId)}`, {});
 }
 
-/** Where the conversation for a connected request lives. */
-export function conversationPath(requestId: string): string {
-  return `/requests/${requestId}/conversation`;
+/**
+ * Where a request's conversation lives. The asker of a shown request names the helper (each helper who
+ * offered help has their own conversation); everyone else leaves it out.
+ */
+export function conversationPath(requestId: string, withPersonId: string | null = null): string {
+  return `/requests/${requestId}/conversation${withQuery(withPersonId)}`;
 }
+
+/** Longest message (the API's BROKER_MESSAGE_MAX_CHARS); the thread itself reads the limit from the server. */
+export const BROKER_MESSAGE_MAX_CHARS = 1000;
 
 /** Refresh while the conversation is open (new messages arrive without a reload). */
 export const BROKER_CONVERSATION_POLL_MS = 15_000;
@@ -165,10 +242,18 @@ export function conversationLinkLabel(c: BrokerConversationSummary, firstName: s
   return `Message ${firstName}`;
 }
 
-/** "Referral · Swiggy · Product Manager" / "Hiring · Product role · 3–7 yrs". */
-export function brokerRequestTitle(r: Pick<BrokerRequest, "kind" | "company" | "roleTitle" | "jobFunction" | "experienceBand">): string {
+/** The small label for a shown request's kind. */
+export const SHOWN_KIND_LABELS: Record<ShownKind, string> = { startups: "Build a business", general: "Something else" };
+
+/** "Referral · Swiggy · Product Manager" / "Hiring · Product role · 3–7 yrs" / "Build a business · Pricing advice". */
+export function brokerRequestTitle(r: Pick<BrokerRequest, "kind" | "company" | "roleTitle" | "jobFunction" | "experienceBand" | "title">): string {
+  if (r.kind === "startups" || r.kind === "general") return [SHOWN_KIND_LABELS[r.kind], r.title].filter(Boolean).join(" · ");
   if (r.kind === "referral") return ["Referral", r.company, r.roleTitle].filter(Boolean).join(" · ");
-  return ["Hiring", r.roleTitle || `${JOB_FUNCTION_LABELS[r.jobFunction]} role`, r.experienceBand ? EXPERIENCE_BAND_LABELS[r.experienceBand] : null]
+  return [
+    "Hiring",
+    r.roleTitle || `${r.jobFunction ? JOB_FUNCTION_LABELS[r.jobFunction] : "A"} role`,
+    r.experienceBand ? EXPERIENCE_BAND_LABELS[r.experienceBand] : null,
+  ]
     .filter(Boolean)
     .join(" · ");
 }
@@ -180,9 +265,17 @@ export function alumniCount(n: number): string {
 
 export type ProgressStage = { key: "received" | "sent" | "seen" | "result"; label: string; state: "done" | "current" | "todo" | "closed" };
 
+/** A shown request's progress: "Shown to 14 alumni · 2 offered help" / "Closed · 2 offered help". */
+export function shownProgressLabel(r: Pick<BrokerRequest, "askedCount" | "responders" | "status">): string {
+  const offered = r.responders.length;
+  const help = offered === 0 ? "no one has offered help yet" : offered === 1 ? "1 offered help" : `${offered} offered help`;
+  if (r.status === "open") return `Shown to ${alumniCount(r.askedCount)} · ${help}`;
+  return `${r.status === "closed" ? "Closed" : "Ended"} · ${help}`;
+}
+
 /**
- * The asker's timeline, like a ride booking: Request received → Sent to N alumni at X → K have seen it
- * → Connected (or Closed: no one was available). Updated on each visit, not in real time.
+ * The asker's timeline for a brokered request, like a ride booking: Request received → Sent to N alumni
+ * at X → K have seen it → Connected (or Closed: no one was available). Updated on each visit.
  */
 export function progressStages(r: BrokerRequest): ProgressStage[] {
   const where = r.kind === "referral" ? `at ${r.company}` : "who match your role";

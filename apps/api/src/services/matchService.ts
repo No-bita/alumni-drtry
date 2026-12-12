@@ -13,7 +13,7 @@ import {
   type MatchLexicon
 } from "../lib/matchIntent.js";
 import { parseQuestionWithLlm, type MatchIntentLlmProvider } from "../lib/matchIntentLlm.js";
-import { intentNeedsDetail, primarySignalsForIntent, rankMatches, type MatchReason, type SignalName } from "../lib/matchScore.js";
+import { intentNeedsDetail, primarySignalsForIntent, qualifies, rankMatches, type MatchReason, type SignalName } from "../lib/matchScore.js";
 import { parseOpenToPreferences, type OpenToOptionId } from "../lib/openToPreferences.js";
 import { functionForRoleLabel } from "../lib/jobFunctions.js";
 import { MatchRepo, type MatchCandidateQuery, type MatchGateSignal, type NameMatchRow } from "../repos/matchRepo.js";
@@ -155,6 +155,23 @@ export class MatchService {
       })),
       fallback: ranked.length === 0 && nameOnly.length === 0 ? "post_bulletin" : null
     };
+  }
+
+  /**
+   * Something else (routed requests): everyone Ask's matching qualifies for this text, with no cap
+   * (approved). Same parser, same qualifying rule and visibility as Ask; no ranking, no name matches.
+   * needsDetail when Ask can't tell what it's about (the asker adds a company, role or topic first).
+   */
+  async audienceFor(
+    text: string,
+    viewer: { viewerPersonId: string; viewerIsDemo: boolean }
+  ): Promise<{ intent: MatchIntent; needsDetail: boolean; personIds: string[] }> {
+    const lexicon = await this.repo.findLexicon(text);
+    const intent = await this.resolveIntent(text, lexicon);
+    if (intentNeedsDetail(intent)) return { intent, needsDetail: true, personIds: [] };
+    const query = { ...buildCandidateQuery(intent, lexicon, viewer), candidateLimit: null };
+    const candidates = await this.repo.findCandidates(query);
+    return { intent, needsDetail: false, personIds: candidates.filter((c) => qualifies(intent, c)).map((c) => c.personId) };
   }
 
   private async withReachOut(rows: MatchResultView[], viewerPersonId: string): Promise<MatchResultView[]> {

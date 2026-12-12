@@ -26,8 +26,8 @@ export interface MatchCandidateQuery {
   jobFunction: JobFunction | null;
   /** Display keyword + escaped pattern pairs. */
   keywords: { keyword: string; pattern: string }[];
-  /** Max candidate rows to score in TS. */
-  candidateLimit: number;
+  /** Max candidate rows to score in TS; null for everyone who qualifies (routed requests' audience). */
+  candidateLimit: number | null;
   /**
    * A row is fetched only if it has at least one of these signals. Mirrors
    * `primarySignalsForIntent`, so the SQL LIMIT never cuts rows that would qualify.
@@ -350,7 +350,7 @@ export class MatchRepo {
       + (CASE WHEN function_match THEN 20 ELSE 0 END)
     )`;
 
-    const limitPh = bind(input.candidateLimit);
+    const limitSql = input.candidateLimit === null ? "" : `LIMIT ${bind(input.candidateLimit)}`;
 
     const query = `
       SELECT * FROM (
@@ -407,7 +407,7 @@ export class MatchRepo {
       ) c
       WHERE ${gate.join(" OR ")}
       ORDER BY ${roughScore} DESC, c.completeness_score DESC, c.id ASC
-      LIMIT ${limitPh}
+      ${limitSql}
     `;
 
     const result = await this.runWithTimeout<CandidateRow>(query, params);

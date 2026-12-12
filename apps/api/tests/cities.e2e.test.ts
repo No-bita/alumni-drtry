@@ -8,6 +8,7 @@ import { loginForTest } from "./helpers/login.js";
 
 import { assertDisposableCitiesDatabase } from "./helpers/disposableDatabase.js";
 import { TEST_IDENTITY_SET } from "./helpers/identity.js";
+import { seedWallPost } from "./helpers/wallSeed.js";
 
 type App = Awaited<ReturnType<typeof createApp>>;
 type Who = { cookie: string; personId: string; email: string };
@@ -294,7 +295,7 @@ describe("Cities v1 API (integration, local test database only)", () => {
   });
 
   it("Wall posts can carry the city; Get together lists them", async () => {
-    const post = await req("POST", "/v1/intentcasts", who.poster!, {
+    const post = await seedWallPost(app, who.poster!.personId, {
       category: "collaboration",
       kind: "invitation",
       content: "Sunday morning cricket near HSR\nNeed 6 more. Anyone in?",
@@ -303,12 +304,12 @@ describe("Cities v1 API (integration, local test database only)", () => {
     expect(post.statusCode).toBe(201);
     const posts = (await city(who.local!)).posts as Array<{ authorPersonId: string; content: string }>;
     expect(posts[0]).toMatchObject({ authorPersonId: who.poster!.personId });
-    expect((await req("POST", "/v1/intentcasts", who.poster!, { category: "collaboration", kind: "invitation", content: "Another plan for the weekend", placeId: "00000000-0000-4000-8000-000000000000" })).statusCode).toBe(400);
+    expect((await seedWallPost(app, who.poster!.personId, { category: "collaboration", kind: "invitation", content: "Another plan for the weekend", placeId: "00000000-0000-4000-8000-000000000000" })).statusCode).toBe(400);
   });
 
   it("View all requests: the posts endpoint pages every open post tagged with the city", async () => {
     for (let i = 0; i < 21; i++) {
-      const r = await req("POST", "/v1/intentcasts", who.poster!, { category: "collaboration", kind: "ask", content: `Request ${i + 1} about Bengaluru`, placeId: blr });
+      const r = await seedWallPost(app, who.poster!.personId, { category: "collaboration", kind: "ask", content: `Request ${i + 1} about Bengaluru`, placeId: blr });
       expect(r.statusCode).toBe(201);
     }
     const payload = await city(who.local!);

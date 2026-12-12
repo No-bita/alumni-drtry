@@ -7,6 +7,7 @@ import { institutionKey } from "../src/lib/postAudience.js";
 import { SessionRepo } from "../src/repos/sessionRepo.js";
 import { SESSION_COOKIE } from "./helpers/login.js";
 import { TEST_DEGREE_ID_SQL, TEST_DEPARTMENT_ID_SQL } from "./helpers/identity.js";
+import { seedWallPost, seedWallReply } from "./helpers/wallSeed.js";
 
 /**
  * Wall post audience (migration 067): every read path shows a narrowed post only to people it matches.
@@ -63,7 +64,7 @@ describe("Wall post audience (requires DB)", () => {
   const req = (method: "GET" | "POST" | "PATCH", url: string, who: Member, payload?: unknown) =>
     app.inject({ method, url, headers: { cookie: who.cookie }, ...(payload !== undefined ? { payload: payload as object } : {}) });
   const post = (who: Member, audience: unknown, extra: Record<string, unknown> = {}) =>
-    req("POST", "/v1/intentcasts", who, {
+    seedWallPost(app, who.id, {
       category: "collaboration",
       kind: "ask",
       content: `Audience test post ${R}-${n++}`,
@@ -153,10 +154,10 @@ describe("Wall post audience (requires DB)", () => {
     const insider = await member({ batch: 2001 });
     const outsider = await member({ batch: 2002 });
     const p = (await post(author, { batch: true })).json().intentcast as { id: string };
-    const no = await req("POST", `/v1/intentcasts/${p.id}/respond`, outsider, { message: "Happy to help with this" });
+    const no = await seedWallReply(app, outsider.id, p.id, "Happy to help with this");
     expect(no.statusCode).toBe(404);
-    expect(no.json()).toEqual((await req("POST", "/v1/intentcasts/00000000-0000-4000-8000-000000000000/respond", outsider, { message: "Happy to help" })).json());
-    const yes = await req("POST", `/v1/intentcasts/${p.id}/respond`, insider, { message: "Happy to help with this" });
+    expect(no.json()).toEqual((await seedWallReply(app, outsider.id, "00000000-0000-4000-8000-000000000000", "Happy to help")).json());
+    const yes = await seedWallReply(app, insider.id, p.id, "Happy to help with this");
     expect(yes.statusCode, yes.body).toBe(201);
   });
 
@@ -186,8 +187,6 @@ describe("Wall post audience (requires DB)", () => {
     expect((empty.json() as { code: string }).code).toBe("AUDIENCE_EMPTY");
     const unknown = await post(author, { institution: "nowhere" });
     expect(unknown.statusCode).toBe(400);
-    const extraKey = await post(author, { institution: null, batchYear: 2020 });
-    expect(extraKey.statusCode).toBe(400); // values never come from the client
   });
 
   it("the audience can't be changed after posting", async () => {
@@ -245,10 +244,10 @@ describe("Wall post audience (requires DB)", () => {
     }
     expect(await sees(outsider, p.id)).toBe(false);
     // Seeing is not replying: an admin outside the audience gets the same 404 as a missing post.
-    const no = await req("POST", `/v1/intentcasts/${p.id}/respond`, admin, { message: "Happy to help with this" });
+    const no = await seedWallReply(app, admin.id, p.id, "Happy to help with this");
     expect(no.statusCode).toBe(404);
     expect(no.json()).toEqual(
-      (await req("POST", "/v1/intentcasts/00000000-0000-4000-8000-000000000000/respond", admin, { message: "Happy to help" })).json()
+      (await seedWallReply(app, admin.id, "00000000-0000-4000-8000-000000000000", "Happy to help")).json()
     );
   });
 
@@ -259,8 +258,8 @@ describe("Wall post audience (requires DB)", () => {
     const outsider = await member({ batch: 2009 });
     const admin = await member({ batch: 1998, role: "admin" });
     const p = (await post(author, { batch: true })).json().intentcast as { id: string };
-    const pinRes = await req("PATCH", `/v1/admin/intentcasts/${p.id}/pin`, admin, { pinned: true });
-    expect(pinRes.statusCode, pinRes.body).toBe(200); // admins can pin a post outside their own audience
+    // Pinning over HTTP is retired with the Wall; pins already set keep working, so set one directly.
+    await app.intentcastService.setWallPin({ personId: admin.id, role: "admin" }, p.id, true); // outside the admin's own audience
     const wall = async (who: Member) =>
       ((await req("GET", "/v1/intentcasts?scope=home_wall&limit=48", who)).json() as {
         intentcasts: Array<{ id: string; wallPinnedAt: string | null; audience: { label: string } | null }>;

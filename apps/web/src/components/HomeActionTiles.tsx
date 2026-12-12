@@ -10,9 +10,9 @@ const TILES: ReadonlyArray<{ id: HomeTileAction; title: string; line: string; ic
 ];
 
 /**
- * Home's four starting points (they replace the Careers and Business pages): Career help and Build a
- * business open the Wall composer at Careers / Startups, Get advice goes to the ask box, Something
- * else opens the composer at General. Phones show titles only, two by two.
+ * Home's four starting points (they replace the Careers and Business pages): Career help (Hiring or
+ * Referral), Build a business and Something else open the request forms (there is no Wall: we reach the
+ * right alumni for you); Get advice goes to the ask box. Phones show titles only, two by two.
  */
 export function HomeActionTiles({ onAction }: { onAction: (action: HomeTileAction) => void }) {
   return (

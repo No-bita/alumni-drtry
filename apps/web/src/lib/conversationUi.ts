@@ -20,7 +20,8 @@ export function trailingMine(messages: readonly { mine: boolean }[]): number {
  * NOT SHOWN YET: the copy below is a draft and isn't decided. The pills are commented out where the
  * conversation renders (BrokerConversationThread). To turn them on, settle the copy here and uncomment.
  */
-export const STARTER_MESSAGES_DRAFT: Record<BrokerConversation["role"], Record<BrokerConversation["request"]["kind"], string[]>> = {
+// Shown requests (Build a business, Something else) open with the helper's own first message, so they have no starters.
+export const STARTER_MESSAGES_DRAFT: Record<BrokerConversation["role"], Partial<Record<BrokerConversation["request"]["kind"], string[]>>> = {
   helper: {
     referral: ["Happy to refer you. Could you send your résumé?", "What's the job ID for this role?", "I've submitted your referral."],
     hiring: ["Thanks for thinking of me. Could you share more about the role?", "What does the hiring process look like?"],

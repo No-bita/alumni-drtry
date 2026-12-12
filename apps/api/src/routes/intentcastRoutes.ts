@@ -1,7 +1,5 @@
 import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
-import { EXPERIENCE_BANDS, JOB_FUNCTIONS } from "../lib/jobFunctions.js";
-import { BULLETIN_CONTENT_MAX_LENGTH, BULLETIN_RESPONSE_MESSAGE_MAX_LENGTH } from "../constants/bulletin.js";
 import { AppError } from "../lib/errors.js";
 import { isAdminRole } from "../lib/postAudience.js";
 import { INTENTCAST_RESOLVED_OUTCOMES, type IntentcastCategory } from "../repos/intentcastRepo.js";
@@ -23,30 +21,6 @@ const audienceSchema = z
   })
   .strict()
   .refine((value) => !value.cityPlaceId || value.city === true, { message: "A city target requires city audience." });
-
-const createIntentcastSchema = z.object({
-  category: intentcastCategoryEnum,
-  /** Ask / Offer / Invitation: required by the Wall composer; structured flows may omit it (unmarked). */
-  kind: z.enum(["ask", "offer", "invitation"]).nullable().optional(),
-  content: z.string().max(BULLETIN_CONTENT_MAX_LENGTH),
-  /** Cities v1: tag the post with a city (canonical place id), e.g. "Post a meetup idea". */
-  placeId: z.string().uuid().nullable().optional(),
-  /** Missing or null = Everyone. Fixed once posted (PATCH never takes it). */
-  audience: audienceSchema.nullable().optional(),
-  /** Hiring posts from the Wall composer: the tapped answers (the card header is built from them). */
-  hiring: z
-    .object({
-      jobFunction: z.enum(JOB_FUNCTIONS),
-      roleTitle: z.string().max(200).nullable().optional(),
-      experience: z.enum(EXPERIENCE_BANDS),
-      location: z.string().max(200).nullable().optional(),
-      company: z.string().max(200).nullable().optional(),
-      respondVia: z.enum(["reachout", "link"]),
-      applyUrl: z.string().max(2000).nullable().optional()
-    })
-    .nullable()
-    .optional()
-});
 
 const audiencePreviewSchema = z.object({ audience: audienceSchema.nullable() });
 
@@ -104,52 +78,19 @@ const receivedResponsesQuerySchema = z.object({
   offset: z.coerce.number().int().min(0).default(0)
 });
 
-const respondIntentcastSchema = z.object({
-  message: z.string().max(BULLETIN_RESPONSE_MESSAGE_MAX_LENGTH)
-});
-
-const updateIntentcastSchema = z.object({
-  category: intentcastCategoryEnum.optional(),
-  content: z.string().max(BULLETIN_CONTENT_MAX_LENGTH).optional()
-});
-
 export const intentcastRoutes: FastifyPluginAsync = async (app) => {
-  app.patch("/v1/admin/intentcasts/:id/pin", { preHandler: [app.authenticate, app.requireAdmin, app.requireNonDemoMutation] }, async (request, reply) => {
-    const params = intentcastParamsSchema.safeParse(request.params);
-    const body = z.object({ pinned: z.boolean() }).strict().safeParse(request.body);
-    if (!params.success || !body.success) throw new AppError(400, "WALL_PIN_BAD_REQUEST", "Invalid pin request.");
-    return reply.code(200).send(await app.intentcastService.setWallPin(request.actor, params.data.id, body.data.pinned));
-  });
-
-  app.post(
-    "/v1/intentcasts",
-    { preHandler: [app.authenticate, app.requireNonDemoMutation] },
-    async (request, reply) => {
-    const parsed = createIntentcastSchema.safeParse(request.body);
-    if (!parsed.success) {
-      throw new AppError(400, "INTENTCAST_BAD_REQUEST", "Invalid intentcast payload.");
-    }
-
-    const intentcast = await app.intentcastService.createIntentcast(
-      request.actor.personId,
-      parsed.data
-    );
-    void app.adminMetricsService
-      .logBetaUsageEvent({
-        eventType: "intentcast_posted",
-        personId: request.actor.personId,
-        route: request.routeOptions.url ?? request.url,
-        // Which audience choices were used (names only, never the values).
-        metadata: {
-          category: parsed.data.category,
-          audience: intentcast.audience ? intentcast.audience.parts : ["everyone"]
-        }
-      })
-      .catch((error) => {
-        request.log.warn({ err: error }, "Failed to log beta usage event.");
-      });
-    return reply.code(201).send({ intentcast });
-  });
+  /*
+   * Posting to the Wall is scrapped (approved 2026-12): requests now go only to the alumni the platform
+   * picks (POST /v1/broker-requests). Creating, editing, pinning and replying to posts are refused;
+   * reading, closing and deleting existing posts still work.
+   */
+  const wallRetired = async (): Promise<never> => {
+    throw new AppError(410, "WALL_RETIRED", "Posting to the Wall has ended. Ask from Home instead: we'll reach the right alumni for you.");
+  };
+  app.patch("/v1/admin/intentcasts/:id/pin", { preHandler: [app.authenticate, app.requireAdmin] }, wallRetired);
+  app.post("/v1/intentcasts", { preHandler: [app.authenticate] }, wallRetired);
+  app.patch("/v1/intentcasts/:id", { preHandler: [app.authenticate] }, wallRetired);
+  app.post("/v1/intentcasts/:id/respond", { preHandler: [app.authenticate] }, wallRetired);
 
   /** The audience picker's choices for this author: institutes plus their own batch, department, city. */
   app.get("/v1/intentcasts/audience-options", { preHandler: app.authenticate }, async (request, reply) => {
@@ -256,30 +197,6 @@ export const intentcastRoutes: FastifyPluginAsync = async (app) => {
   );
 
   app.patch(
-    "/v1/intentcasts/:id",
-    { preHandler: [app.authenticate, app.requireNonDemoMutation] },
-    async (request, reply) => {
-      const params = intentcastParamsSchema.safeParse(request.params);
-      const parsed = updateIntentcastSchema.safeParse(request.body);
-      if (!params.success || !parsed.success) {
-        throw new AppError(400, "INTENTCAST_BAD_REQUEST", "Invalid intentcast update payload.");
-      }
-      if (
-        parsed.data.content === undefined &&
-        parsed.data.category === undefined
-      ) {
-        throw new AppError(400, "INTENTCAST_BAD_REQUEST", "Nothing to update.");
-      }
-      const intentcast = await app.intentcastService.updateIntentcast(
-        request.actor.personId,
-        params.data.id,
-        parsed.data
-      );
-      return reply.code(200).send({ intentcast });
-    }
-  );
-
-  app.patch(
     "/v1/intentcasts/:id/close",
     { preHandler: [app.authenticate, app.requireNonDemoMutation] },
     async (request, reply) => {
@@ -313,33 +230,6 @@ export const intentcastRoutes: FastifyPluginAsync = async (app) => {
     }
   );
 
-  app.post(
-    "/v1/intentcasts/:id/respond",
-    { preHandler: [app.authenticate, app.requireNonDemoMutation] },
-    async (request, reply) => {
-      const params = intentcastParamsSchema.safeParse(request.params);
-      const parsed = respondIntentcastSchema.safeParse(request.body);
-      if (!params.success || !parsed.success) {
-        throw new AppError(400, "INTENTCAST_BAD_REQUEST", "Invalid intentcast response payload.");
-      }
 
-      const response = await app.intentcastService.respondToIntentcast(
-        request.actor.personId,
-        params.data.id,
-        parsed.data
-      );
-      void app.adminMetricsService
-        .logBetaUsageEvent({
-          eventType: "intentcast_responded",
-          personId: request.actor.personId,
-          route: request.routeOptions.url ?? request.url,
-          metadata: { intentcastId: params.data.id, messageLength: parsed.data.message.length }
-        })
-        .catch((error) => {
-          request.log.warn({ err: error }, "Failed to log beta usage event.");
-        });
-      return reply.code(201).send({ response });
-    }
-  );
 };
 

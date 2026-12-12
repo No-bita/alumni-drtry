@@ -365,7 +365,7 @@ describe("city review (integration, local test database only)", () => {
     expect(h[0]).toMatchObject({ action: "submitted", actor_person_id: null });
   });
 
-  it("only an approved city can tag a Wall post", async () => {
+  it("Wall posting is retired, so a pending city can no longer be tagged on a post", async () => {
     on();
     await setCity(who.stranger!, `Walltown${R}`);
     const pending = (await linkOf(who.stranger!)).place_id!;
@@ -376,7 +376,9 @@ describe("city review (integration, local test database only)", () => {
       category: "collaboration",
       placeId: pending
     });
-    expect(res.statusCode).toBe(400);
+    // Posting to the Wall is scrapped (routed requests), so the approved-city gate is no longer reachable.
+    expect(res.statusCode).toBe(410);
+    expect(res.json().code).toBe("WALL_RETIRED");
   });
 
   it("history summaries read plainly", () => {

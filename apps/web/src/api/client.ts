@@ -445,8 +445,13 @@ export type NotificationItem =
       occurredAt: string;
       unseen: boolean;
       requestId: string;
-      requestKind: "referral" | "hiring";
-      company: string;
+      requestKind: "referral" | "hiring" | "startups" | "general";
+      /** Brokered requests. */
+      company: string | null;
+      /** Shown requests (Build a business, Something else): the asker's headline. */
+      title?: string | null;
+      /** Set when you are the asker: whose conversation it is (a shown request can have several). */
+      withPersonId?: string | null;
       counterpartPersonId: string;
       counterpartFullName: string | null;
       lastMessagePreview: string;

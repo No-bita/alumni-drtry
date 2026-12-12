@@ -5,6 +5,7 @@ import { isShownNotification, useMarkAllNotificationsSeen, useNotificationsList 
 import { NotificationsList } from "../components/NotificationsList";
 import { SentNotesSection } from "../components/SentNotesSection";
 import { BrokerAsksSection, BrokerRequestsSection } from "../components/broker/BrokerSections";
+import { ChatsSection } from "../components/broker/ChatsSection";
 import "../styles/sent-notes.css";
 
 /** Full-screen notifications inbox: the destination rows in the quick-view sheet open. */
@@ -73,6 +74,7 @@ export function NotificationsPage() {
         <NotificationsList items={items} />
       )}
 
+      <ChatsSection enabled={authenticated} />
       <BrokerAsksSection enabled={authenticated} />
       <div id="your-requests">
         <BrokerRequestsSection enabled={authenticated} />

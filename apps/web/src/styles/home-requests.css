@@ -429,3 +429,9 @@
     transition: none;
   }
 }
+
+/* Opportunities for you: "Show N more" is a button styled like the Requests panel's link. */
+button.home-requests__more { border: 0; background: none; padding: 0; cursor: pointer; font: inherit; text-align: left; }
+/* "I can help": the first message to the asker, inside the request pop-up. */
+.home-request-detail__reply { display: grid; gap: 8px; }
+.home-request-detail__reply .input--textarea { width: 100%; min-height: 96px; resize: vertical; }

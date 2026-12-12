@@ -11,7 +11,6 @@ import { reassuranceLine, sentNotesSummary } from "../src/lib/homeSummary";
 import { HomeReassurance } from "../src/components/HomeReassurance";
 import { HomeSentNotesLine } from "../src/components/HomeSentNotesLine";
 import { HomeBrowseRow } from "../src/components/HomeBrowseRow";
-import { HomeOpportunityRail } from "../src/components/HomeOpportunityRail";
 import { HomeFeedbackSection } from "../src/components/HomeFeedbackSection";
 
 function wrap(node: ReactNode) {
@@ -88,22 +87,6 @@ describe("Browse row", () => {
   });
 });
 
-describe("The Wall", () => {
-  const zero = { careers: 0, hiring: 0, relocation: 0, startups: 0, guidance: 0, replies: 0 };
-  it("stays on Home when empty, with no 'quiet' message and no example post", () => {
-    const onPost = vi.fn();
-    wrap(
-      <HomeOpportunityRail intentcasts={[]} activeCategory="all" onCategoryChange={() => {}} categoryCounts={zero} onPost={onPost} />,
-    );
-    expect(screen.getByRole("heading", { name: "Opportunities for you" })).toBeTruthy();
-    expect(screen.getByText("Roles, collaborations and other relevant asks from alumni.")).toBeTruthy();
-    expect(screen.queryByText(/quiet out here/)).toBeNull();
-    expect(screen.queryByRole("button", { name: "Be the first to ask" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Post", exact: true })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Write your first post on The Wall" })).toBeNull();
-    expect(screen.getByText("No posts yet.")).toBeTruthy();
-  });
-});
 
 describe("Small lines", () => {
   it("feedback panel opens WhatsApp in a new tab", () => {

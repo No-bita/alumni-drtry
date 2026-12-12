@@ -165,9 +165,10 @@ export async function createApp(options: CreateAppOptions = {}) {
   const locationCleanupService = new LocationCleanupService(pool, adminPlacesService);
   const intentcastService = new IntentcastService(pool, emailSender, env.INTENTCAST_AUTHOR_DELETE_RETENTION_DAYS);
   const contactRequestService = new ContactRequestService(pool, emailSender);
-  const brokerService = new BrokerService(pool, emailSender);
   discoveryService.setReachOut(contactRequestService);
   const matchService = new MatchService(pool, null, contactRequestService);
+  // Something else is routed with Ask's matcher (approved).
+  const brokerService = new BrokerService(pool, emailSender, matchService);
   const whatsappEnabled = options.whatsapp?.enabled ?? env.WHATSAPP_ENABLED;
   const whatsappSender: WhatsAppSender =
     options.whatsapp?.sender ?? (env.WHATSAPP_ENABLED ? new CloudApiSender() : new RecordingSender());

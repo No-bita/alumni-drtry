@@ -33,3 +33,12 @@ Consequence: do not create a generated OpenAPI pipeline or shared package until 
 The browser should call relative `/v1/*` paths by default. Local development uses the Vite proxy; production uses hosting rewrites.
 
 Consequence: changing deployment hosts must include verification of cookies, CORS, and session behavior.
+
+## Requests Are Routed, Not Posted
+
+Posting to the Wall is scrapped (December 2026). The platform picks who sees each request: referral and
+hiring are brokered (first yes wins), Build a business and Something else are shown only to the alumni
+they match, and "I can help" opens a conversation per helper. See `docs/routed-requests.md`.
+
+Consequence: Wall write endpoints answer `410 WALL_RETIRED`; the Wall tables stay, and nothing new is
+written to them.

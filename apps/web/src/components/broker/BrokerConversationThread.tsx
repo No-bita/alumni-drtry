@@ -88,7 +88,11 @@ function LockIcon() {
  * only, short messages, links stay as typed (clickable, never previewed). Nobody's contact is shared
  * unless they type it themselves. Either person can close it; it goes read-only when it goes quiet.
  */
-export function BrokerConversationThread({ requestId }: { requestId: string }) {
+/**
+ * withPersonId: the helper, when the asker opens one helper's conversation on a shown request (several
+ * alumni can offer help, each in their own conversation). Left out everywhere else.
+ */
+export function BrokerConversationThread({ requestId, withPersonId = null }: { requestId: string; withPersonId?: string | null }) {
   const queryClient = useQueryClient();
   const composerId = useId();
   const [draft, setDraft] = useState("");
@@ -102,8 +106,8 @@ export function BrokerConversationThread({ requestId }: { requestId: string }) {
   const location = useLocation();
 
   const q = useQuery({
-    queryKey: brokerKeys.conversation(requestId),
-    queryFn: ({ signal }) => fetchBrokerConversation(requestId, signal),
+    queryKey: brokerKeys.conversation(requestId, withPersonId),
+    queryFn: ({ signal }) => fetchBrokerConversation(requestId, withPersonId, signal),
     refetchInterval: (query) => (query.state.data?.state === "open" ? BROKER_CONVERSATION_POLL_MS : false),
     refetchOnWindowFocus: true,
   });
@@ -122,9 +126,9 @@ export function BrokerConversationThread({ requestId }: { requestId: string }) {
   useEffect(() => {
     if (unread === 0) return;
     let cancelled = false;
-    void markBrokerConversationRead(requestId).then(({ error: err }) => {
+    void markBrokerConversationRead(requestId, withPersonId).then(({ error: err }) => {
       if (cancelled || err) return;
-      queryClient.setQueryData<BrokerConversation>(brokerKeys.conversation(requestId), (old) => (old ? { ...old, unreadCount: 0 } : old));
+      queryClient.setQueryData<BrokerConversation>(brokerKeys.conversation(requestId, withPersonId), (old) => (old ? { ...old, unreadCount: 0 } : old));
       void queryClient.invalidateQueries({ queryKey: brokerKeys.requests() });
       void queryClient.invalidateQueries({ queryKey: brokerKeys.asks() });
       void queryClient.invalidateQueries({ queryKey: queryKeys.notifications.all });
@@ -132,7 +136,7 @@ export function BrokerConversationThread({ requestId }: { requestId: string }) {
     return () => {
       cancelled = true;
     };
-  }, [requestId, unread, lastMessageAt, queryClient]);
+  }, [requestId, withPersonId, unread, lastMessageAt, queryClient]);
 
   const messageCount = c?.messages.length ?? 0;
   useEffect(() => {
@@ -150,7 +154,7 @@ export function BrokerConversationThread({ requestId }: { requestId: string }) {
     return (
       <div className="broker-convo__missing">
         <p className="broker-note broker-note--warn" role="alert">
-          This conversation isn&apos;t available. Only the member who asked and the alum who said yes can see it.
+          This conversation isn&apos;t available. Only the member who asked and the alum they&apos;re talking with can see it.
         </p>
         <Link to="/notifications#your-requests" className="broker-convo__back-link">
           Back to your requests
@@ -169,7 +173,7 @@ export function BrokerConversationThread({ requestId }: { requestId: string }) {
     if (!trimmed || tooLong || sending || !c.canSend) return;
     setSending(true);
     setError(null);
-    const { data, error: err } = await sendBrokerMessage(requestId, trimmed);
+    const { data, error: err } = await sendBrokerMessage(requestId, trimmed, withPersonId);
     setSending(false);
     if (err || !data) {
       setError(err?.message ?? "Couldn't send your message. Try again.");
@@ -177,7 +181,7 @@ export function BrokerConversationThread({ requestId }: { requestId: string }) {
       return;
     }
     setDraft("");
-    queryClient.setQueryData<BrokerConversation>(brokerKeys.conversation(requestId), (old) =>
+    queryClient.setQueryData<BrokerConversation>(brokerKeys.conversation(requestId, withPersonId), (old) =>
       old ? { ...old, messages: [...old.messages, data.message], messageCount: old.messageCount + 1, lastMessageAt: data.message.createdAt } : old,
     );
     void q.refetch();
@@ -194,7 +198,7 @@ export function BrokerConversationThread({ requestId }: { requestId: string }) {
   const close = async () => {
     setClosing(true);
     setError(null);
-    const { error: err } = await closeBrokerConversation(requestId);
+    const { error: err } = await closeBrokerConversation(requestId, withPersonId);
     setClosing(false);
     setConfirmClose(false);
     if (err) {
@@ -205,11 +209,14 @@ export function BrokerConversationThread({ requestId }: { requestId: string }) {
     refreshAround();
   };
 
-  // Back to where this request lives for you: "Requests for you" (you said yes) or "Your requests" (you asked).
+  // Back to where this request lives for you: "Your requests" (you asked), "Requests for you" (you said
+  // yes to a brokered ask) or Home's Opportunities for you (you offered help on a shown request).
   const back =
-    c.role === "helper"
-      ? { label: "Requests for you", fallback: "/notifications#requests-for-you" }
-      : { label: "Your requests", fallback: "/notifications#your-requests" };
+    c.role === "asker"
+      ? { label: "Your requests", fallback: "/notifications#your-requests" }
+      : c.request.deliveryMode === "shown"
+        ? { label: "Home", fallback: "/home" }
+        : { label: "Requests for you", fallback: "/notifications#requests-for-you" };
   const goBack = () => (location.key === "default" ? navigate(back.fallback, { replace: true }) : navigate(-1));
 
   const who = [c.counterpart.institutionName, c.counterpart.batchYear ? `Class of ${c.counterpart.batchYear}` : null].filter(Boolean).join(" · ");

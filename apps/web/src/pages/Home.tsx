@@ -1,31 +1,16 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useRef } from "react";
 import { Link } from "react-router-dom";
-import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Nav } from "../components/Nav";
 import { Button } from "../components/Button";
 import { useAuth } from "../contexts/AuthContext";
-import {
-  type IntentcastFeedItem,
-  type IntentcastFeedResponse,
-  type MyProfileView,
-  type ReceivedBulletinRepliesFeedResponse,
-  // type SearchResult, - only the commented-out Your network panel used it
-} from "../api/client";
-import { assertApiGet } from "../lib/assertApiGet";
-import { queryKeys } from "../lib/queryKeys";
+import type { MyProfileView } from "../api/client";
+// import { type SearchResult } from "../api/client"; - only the commented-out Your network panel used it
+// import { assertApiGet } from "../lib/assertApiGet"; - same
+// import { queryKeys } from "../lib/queryKeys"; - same
 import { displayFirstNameFromEmail } from "../lib/emailDisplayName";
-import {
-  HomeOpportunityRail,
-  type HomeOpportunityCategory,
-  type HomeOpportunityItem,
-} from "../components/HomeOpportunityRail";
-import { encodeBulletinContentWithUiCategory, type BulletinUiCategory } from "../lib/bulletinPostCardUtils";
-import { normalizeOpportunityCard } from "../lib/intentcastOpportunityCard";
-import { normalizeHomeOpportunityCategory } from "../lib/homeOpportunityCategory";
 import { HomeIntentHero } from "../components/HomeIntentHero";
-// PARKED 2026-11-21 with the homepage callout (see home-activity block below).
-// import { HomeFootprintStrip } from "../components/HomeFootprintStrip";
-import { PostBulletinFlow, type PostBulletinFlowHandle } from "../components/PostBulletinFlow";
+import { HomeOpportunitiesPanel } from "../components/HomeOpportunitiesPanel";
+import { RequestComposer, type RequestComposerHandle } from "../components/broker/RequestComposer";
 // Your network (batchmates) panel: out of the Home redesign, commented out (restore by uncommenting).
 // import { HomeNetworkPanel } from "../components/HomeNetworkPanel";
 // Replaced by the "Your reachouts" card (Careers style); component kept.
@@ -43,9 +28,6 @@ import "../styles/home-refresh.css";
 import "../styles/home-redesign.css";
 
 
-// PARKED 2026-11-21 with the homepage callout: only the footprint strip used this.
-// const EMPTY_POSTS: IntentcastFeedItem[] = [];
-
 function displayFirstName(profile: MyProfileView, email: string | undefined): string {
   const fn = (profile.fullName ?? "").trim() || profile.fullName?.trim();
   if (fn) {
@@ -53,274 +35,6 @@ function displayFirstName(profile: MyProfileView, email: string | undefined): st
     return parts[0] ?? fn;
   }
   return displayFirstNameFromEmail(email);
-}
-
-const HOME_MOCK_OPPORTUNITIES: HomeOpportunityItem[] = [
-  {
-    id: "mock-op-1",
-    personId: "mock-person-1",
-    fullName: "Mandeep Singh",
-    departmentCode: "MET",
-    batchYear: 2025,
-    postedRelative: "3d ago",
-    title: "Looking for referral at Razorpay (Backend)",
-    summary: "2 years experience in backend systems. Open to Bangalore or remote.",
-    chips: ["Backend", "Bangalore", "Full-time"],
-    category: "referrals",
-  },
-  {
-    id: "mock-op-2",
-    personId: "mock-person-2",
-    fullName: "Sneha Gupta",
-    departmentCode: "CSE",
-    batchYear: 2024,
-    postedRelative: "1d ago",
-    title: "Referral for Product Manager roles",
-    summary: "3 years in product management. Looking for PM roles in Bangalore.",
-    chips: ["Product", "Bangalore", "Full-time"],
-    category: "referrals",
-  },
-  {
-    id: "mock-op-3",
-    personId: "mock-person-3",
-    fullName: "Rohit Verma",
-    departmentCode: "EE",
-    batchYear: 2023,
-    postedRelative: "5h ago",
-    title: "Referral for Data Scientist roles",
-    summary: "2.5 years in ML and analytics. Open to Bangalore and Hyderabad.",
-    chips: ["Data Science", "ML", "Full-time"],
-    category: "hiring",
-  },
-  {
-    id: "mock-op-4",
-    personId: "mock-person-4",
-    fullName: "Ananya Das",
-    departmentCode: "CHE",
-    batchYear: 2022,
-    postedRelative: "8h ago",
-    title: "Moving to Mumbai next month",
-    summary: "Looking for locality tips near Lower Parel and trusted rental leads.",
-    chips: ["Mumbai", "Relocation", "Housing"],
-    category: "moving_cities",
-  },
-  {
-    id: "mock-op-5",
-    personId: "mock-person-5",
-    fullName: "Priya Kapoor",
-    departmentCode: "ECE",
-    batchYear: 2024,
-    postedRelative: "2d ago",
-    title: "Internship referrals at early-stage infra SaaS teams",
-    summary:
-      "Screened interns last summer — happy to shortlist resumes for infra / backend-heavy roles. Prefer teams with clear mentorship and Bangalore or hybrid.",
-    chips: ["Internships", "Backend", "Bangalore"],
-    category: "referrals",
-  },
-  {
-    id: "mock-op-6",
-    personId: "mock-person-6",
-    fullName: "Arjun Mehta",
-    departmentCode: "MME",
-    batchYear: 2023,
-    postedRelative: "just now",
-    title: "Offering 30-minute mentorship: ops → founder path",
-    summary:
-      "Recently closed a Series A logistics startup. Alumni can DM for a sanity check on GTM motions, investor updates, or first manufacturing hires.",
-    chips: ["Mentorship", "Founders", "Logistics"],
-    category: "referrals",
-  },
-  {
-    id: "mock-op-7",
-    personId: "mock-person-7",
-    fullName: "Fatima Siddiqui",
-    departmentCode: "PIE",
-    batchYear: 2025,
-    postedRelative: "yesterday",
-    title: "Hiring 2 grads — growth analytics (SQL + dashboards)",
-    summary:
-      "Product-led B2C team in Noida. Looking for IIT BHU folks comfortable with experimentation readouts and funnel instrumentation; pairing with seniors on first projects.",
-    chips: ["Full-time", "Noida", "Analytics"],
-    category: "hiring",
-  },
-  {
-    id: "mock-op-8",
-    personId: "mock-person-8",
-    fullName: "Karan Bose",
-    departmentCode: "CSE",
-    batchYear: 2025,
-    postedRelative: "4h ago",
-    title: "Referrals open for backend / platform interns (fintech)",
-    summary:
-      "On the campus committee this cycle. Happy to internally route strong systems folks to two partner teams prioritizing Postgres, queues, and on-call rotations.",
-    chips: ["Campus", "Intern", "Bangalore"],
-    category: "referrals",
-  },
-  {
-    id: "mock-op-9",
-    personId: "mock-person-9",
-    fullName: "Meera Jain",
-    departmentCode: "EE",
-    batchYear: 2023,
-    postedRelative: "yesterday",
-    title: "L4 backend referrals — payments reconciliation pod",
-    summary:
-      "We are doubling the reconciliations surface. Looking for IIT BHU alumni with ledgers, retries, and idempotent APIs. Remote-friendly with India payroll.",
-    chips: ["L4+", "Payments", "Remote"],
-    category: "referrals",
-  },
-  {
-    id: "mock-op-10",
-    personId: "mock-person-10",
-    fullName: "Neel Chauhan",
-    departmentCode: "MET",
-    batchYear: 2022,
-    postedRelative: "Mon",
-    title: "Industrial IoT referrals for hardware + firmware teams",
-    summary:
-      "Two roles blending plant telemetry and gateway firmware. Comfortable cross-posting resumes to fabs with safety-critical culture and partner OEMs.",
-    chips: ["IoT", "Firmware", "Chennai"],
-    category: "referrals",
-  },
-  {
-    id: "mock-op-11",
-    personId: "mock-person-11",
-    fullName: "Sana Rahman",
-    departmentCode: "CHE",
-    batchYear: 2021,
-    postedRelative: "Tue",
-    title: "Process engineer referrals — battery materials pilot plant",
-    summary:
-      "Pilot line scaling electrolyte dosing. Interested in alum with reaction engineering plus vendor qualification experience; hybrid near Pune.",
-    chips: ["ChemE", "Pune", "Hybrid"],
-    category: "referrals",
-  },
-  {
-    id: "mock-op-12",
-    personId: "mock-person-12",
-    fullName: "Ritwik Sen",
-    departmentCode: "CSE",
-    batchYear: 2020,
-    postedRelative: "Fri",
-    title: "Mock interview slots: ML systems design (4 slots / month)",
-    summary:
-      "Staff ML at marketplace ads. Offering dry-runs covering feature stores, eval harnesses, and on-call anecdotes. Prefer written problem brief beforehand.",
-    chips: ["Mock interview", "ML", "Ads"],
-    category: "referrals",
-  },
-  {
-    id: "mock-op-13",
-    personId: "mock-person-13",
-    fullName: "Dia Khanna",
-    departmentCode: "PIE",
-    batchYear: 2024,
-    postedRelative: "Sat",
-    title: "Resume + story workshop for pivots into PM",
-    summary:
-      "Recently shipped a 0→1 campus product. Hosting 45-minute critiques focused on narratives and metrics—not generic templates—for three folks per month.",
-    chips: ["Product", "Workshop"],
-    category: "referrals",
-  },
-  {
-    id: "mock-op-14",
-    personId: "mock-person-14",
-    fullName: "Nikhil Rao",
-    departmentCode: "MME",
-    batchYear: 2019,
-    postedRelative: "Thu",
-    title: "Hiring contract TPM — factory digitization rollout",
-    summary:
-      "Need TPM to sequence MES rollout across two plants. Strong stakeholder wrangling, Hindi/English, travel ~30%. Six-month contract with extension path.",
-    chips: ["TPM", "Contract", "Travel"],
-    category: "hiring",
-  },
-  {
-    id: "mock-op-15",
-    personId: "mock-person-15",
-    fullName: "Tara Nambiar",
-    departmentCode: "ECE",
-    batchYear: 2022,
-    postedRelative: "Wed",
-    title: "Hiring embedded intern — motor control lab",
-    summary:
-      "Lab builds dyno rigs for EV drivetrain partners. Looking for someone comfortable with C on MCUs, basic Simulink, and tidy bring-up logs.",
-    chips: ["Intern", "Embedded", "Pune"],
-    category: "hiring",
-  },
-  {
-    id: "mock-op-16",
-    personId: "mock-person-16",
-    fullName: "Isha Reddy",
-    departmentCode: "ARCH",
-    batchYear: 2023,
-    postedRelative: "next week",
-    title: "Moving to Singapore — housing & commute sanity check",
-    summary:
-      "Employer near One-North. Seeking honest notes on HDB vs condo tradeoffs, typical deposit timelines, and alumni roommates chats if anyone is nearby.",
-    chips: ["Singapore", "Housing", "Relocation"],
-    category: "moving_cities",
-  },
-  {
-    id: "mock-op-17",
-    personId: "mock-person-17",
-    fullName: "Vivek Anand",
-    departmentCode: "PHY",
-    batchYear: 2026,
-    postedRelative: "Today",
-    title: "Referrals for quantitative research trainee programs",
-    summary:
-      "Rotational program blends stochastic modeling plus execution tooling. Keen to uplift folks with olympiad math appetite and disciplined backtesting notebooks.",
-    chips: ["Finance", "Research", "Mumbai"],
-    category: "referrals",
-  },
-];
-
-const HOME_MOCK_INTENTCAST_ISO = "2026-05-01T10:00:00.000Z";
-
-function bulletinUiFromHomeMockChip(chip: ReturnType<typeof normalizeHomeOpportunityCategory>): BulletinUiCategory {
-  switch (chip) {
-    case "hiring":
-      return "hiring";
-    case "relocation":
-      return "relocation";
-    case "startups":
-      return "startups";
-    case "guidance":
-      return "guidance";
-    case "general":
-      return "general";
-    case "careers":
-      return "careers";
-    case "replies":
-      return "careers";
-    default: {
-      const _exhaustive: never = chip;
-      return _exhaustive;
-    }
-  }
-}
-
-function homeMockOpportunityToIntentcast(item: (typeof HOME_MOCK_OPPORTUNITIES)[number]): IntentcastFeedItem {
-  const chip = normalizeHomeOpportunityCategory(item.category);
-  return {
-    id: item.id,
-    authorPersonId: item.personId,
-    authorFullName: item.fullName,
-    authorDepartmentCode: item.departmentCode,
-    authorDepartmentName: null,
-    authorBatchYear: item.batchYear,
-    authorCurrentRoleTitle: null,
-    authorCurrentOrganizationName: null,
-    category: "collaboration",
-    content: encodeBulletinContentWithUiCategory(`${item.title}\n\n${item.summary}`, bulletinUiFromHomeMockChip(chip)),
-    status: "open",
-    expiresAt: HOME_MOCK_INTENTCAST_ISO,
-    closedAt: null,
-    createdAt: HOME_MOCK_INTENTCAST_ISO,
-    editableUntil: HOME_MOCK_INTENTCAST_ISO,
-    responseCount: 0,
-    viewerHasResponded: false,
-  };
 }
 
 /* Your network panel is out of the Home redesign (2026-11-25); its dev mock is kept for a restore.
@@ -618,24 +332,16 @@ const HOME_MOCK_NETWORK_MEMBERS: SearchResult["results"] = [
 */
 
 /**
- * Signed-in home (`/home`), Home redesign (2026-11-25): the hero and ask box, four tiles that start
- * every flow, then Opportunities for you (the Wall ranked for you) beside Requests for you, Your
- * reachouts when you have any, and a feedback line. No navbar: the tiles replace the section pages.
- * Route is protected by RequireAuth + RequireProfileComplete.
+ * Signed-in home (`/home`): the hero and ask box, four tiles that start every request, then
+ * Opportunities for you (requests Alma Mater showed you because you match them) beside Requests for
+ * you, Your reachouts when you have any, and a feedback line. There is no Wall (routed requests,
+ * 2026-12): nothing is posted publicly. Route is protected by RequireAuth + RequireProfileComplete.
  */
 export function Home() {
   const auth = useAuth();
-  const queryClient = useQueryClient();
-  const bulletinFlowRef = useRef<PostBulletinFlowHandle>(null);
+  const composerRef = useRef<RequestComposerHandle>(null);
   const askInputRef = useRef<HTMLInputElement>(null);
-  const authPersonId = auth.status === "authenticated" ? auth.person.personId : undefined;
   const profile = auth.status === "authenticated" ? auth.myProfile : null;
-  const [activeCategory, setActiveCategory] = useState<HomeOpportunityCategory>("all");
-  const useDevMocks =
-    import.meta.env.DEV &&
-    typeof window !== "undefined" &&
-    new URLSearchParams(window.location.search).get("mockHome") === "1";
-  const authenticated = auth.status === "authenticated";
 
   // Your network (batch snapshot) is out of the Home redesign: its query is commented out with the panel.
   // const profileBatchYear = profile?.batchYear ?? null;
@@ -653,84 +359,6 @@ export function Home() {
   //   enabled: batchSnapshotEnabled,
   // });
 
-  // Opportunities for you: the Wall ranked for the viewer, own posts left out (docs/bulletin-feed-ranking.md).
-  // Paged: the server answers 48 at a time with pageInfo.hasMore/nextOffset; older posts load on tap.
-  const opportunitiesQuery = useInfiniteQuery({
-    queryKey: ["home", "opportunity-rail"],
-    queryFn: ({ signal, pageParam }) =>
-      assertApiGet<IntentcastFeedResponse>(
-        `/v1/intentcasts?limit=48&offset=${pageParam}&excludeAuthorSoftDeleted=true&scope=home_wall&sort=for_you`,
-        signal
-      ),
-    initialPageParam: 0,
-    getNextPageParam: (lastPage) =>
-      lastPage.pageInfo.hasMore && lastPage.pageInfo.nextOffset != null ? lastPage.pageInfo.nextOffset : undefined,
-    enabled: authenticated,
-  });
-
-  const bulletinRepliesQuery = useQuery({
-    queryKey: queryKeys.home.receivedBulletinReplies(),
-    queryFn: ({ signal }) =>
-      assertApiGet<ReceivedBulletinRepliesFeedResponse>(
-        "/v1/intentcasts/me/received-responses?limit=48&offset=0",
-        signal
-      ),
-    enabled: authenticated,
-  });
-
-  // PARKED 2026-11-21 with the homepage callout: the footprint strip was its only consumer.
-  // const myPostsQuery = useQuery({
-  //   queryKey: queryKeys.home.myPosts(),
-  //   queryFn: ({ signal }) =>
-  //     assertApiGet<IntentcastFeedResponse>(
-  //       "/v1/intentcasts?mine=true&limit=20&offset=0&excludeAuthorSoftDeleted=true",
-  //       signal
-  //     ),
-  //   enabled: authenticated && !useDevMocks,
-  // });
-
-  const opportunitiesFeedLoading =
-    authenticated &&
-    !useDevMocks &&
-    (opportunitiesQuery.isPending ||
-      (opportunitiesQuery.isFetching && (opportunitiesQuery.data?.pages[0]?.intentcasts.length ?? 0) === 0));
-
-  const bulletinRepliesFeedLoading =
-    authenticated &&
-    (bulletinRepliesQuery.isPending ||
-      (bulletinRepliesQuery.isFetching && bulletinRepliesQuery.data === undefined));
-
-  const opportunityIntentcasts = useMemo(() => {
-    if (useDevMocks) return HOME_MOCK_OPPORTUNITIES.map(homeMockOpportunityToIntentcast);
-    return opportunitiesQuery.data?.pages.flatMap((page) => page.intentcasts) ?? [];
-  }, [opportunitiesQuery.data, useDevMocks]);
-
-  /** Older Wall posts beyond the first page (BUG-006): fetch the server's next offset on tap. */
-  const opportunitiesHasMore = !useDevMocks && opportunitiesQuery.hasNextPage === true;
-  const opportunitiesLoadingMore = opportunitiesQuery.isFetchingNextPage;
-  const loadMoreOpportunities = useCallback(() => {
-    if (opportunitiesQuery.hasNextPage && !opportunitiesQuery.isFetchingNextPage) {
-      void opportunitiesQuery.fetchNextPage();
-    }
-  }, [opportunitiesQuery]);
-  const viewModel = useMemo(() => {
-    const totalCountFor = (category: Exclude<HomeOpportunityCategory, "all">) =>
-      opportunityIntentcasts.filter((ic) => normalizeOpportunityCard(ic.content, ic.category).category === category)
-        .length;
-
-    return {
-      activeCategory,
-      categoryCounts: {
-        careers: totalCountFor("careers"),
-        hiring: totalCountFor("hiring"),
-        relocation: totalCountFor("relocation"),
-        startups: totalCountFor("startups"),
-        guidance: totalCountFor("guidance"),
-        general: totalCountFor("general"),
-        replies: bulletinRepliesQuery.data?.totalCount ?? 0,
-      },
-    };
-  }, [activeCategory, opportunityIntentcasts, bulletinRepliesQuery.data?.totalCount]);
   if (!profile) {
     return (
       <>
@@ -755,19 +383,10 @@ export function Home() {
     auth.status === "authenticated" ? auth.person.institutionalEmail : undefined
   );
   const displayName = (profile.fullName ?? "").trim() || profile.fullName?.trim() || firstName;
-  const handleOpportunityCategoryChange = (category: HomeOpportunityCategory) => setActiveCategory(category);
-  // Your own posts are not in Opportunities for you, so a new post is not added to it: just refresh.
-  const handleBulletinPublishSuccess = () => {
-    void queryClient.invalidateQueries({
-      queryKey: ["home", "opportunity-rail"],
-      refetchType: "active",
-    });
-  };
-
   const handleTile = (action: HomeTileAction) => {
-    if (action === "career") bulletinFlowRef.current?.open({ category: "careers" });
-    else if (action === "business") bulletinFlowRef.current?.open({ category: "startups" });
-    else if (action === "else") bulletinFlowRef.current?.open({ category: "general" });
+    if (action === "career") composerRef.current?.open({ category: "careers" });
+    else if (action === "business") composerRef.current?.open({ category: "startups" });
+    else if (action === "else") composerRef.current?.open({ category: "general" });
     else {
       const input = askInputRef.current;
       input?.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -777,42 +396,17 @@ export function Home() {
 
   return (
     <>
-      <PostBulletinFlow ref={bulletinFlowRef} onPublishSuccess={handleBulletinPublishSuccess} />
+      <RequestComposer ref={composerRef} />
       <Nav variant="home" avatarName={displayName} />
       <div className="home-dashboard home-dashboard--ideal home-dashboard--premium">
         <div className="home-ideal__container home-ideal__container--stacked">
           <HomeIntentHero askInputRef={askInputRef} />
           <HomeActionTiles onAction={handleTile} />
-          {/* PARKED 2026-11-21 per user instruction: homepage activity/expiry callout commented
-              out, code kept (same expiry change that disables auto-expiry).
-          {authPersonId && !useDevMocks ? (
-            <HomeFootprintStrip
-              myPosts={myPostsQuery.data?.intentcasts ?? EMPTY_POSTS}
-              replyCount={bulletinRepliesQuery.data?.totalCount ?? 0}
-              viewerPersonId={authPersonId}
-              onOpenReplies={openRepliesTab}
-            />
-          ) : null}
-          */}
           {/* PARKED 2026-11-18 per user instruction: Getting-started checklist hidden for now.
           <OnboardingChecklistCard /> */}
           {/* Side by side on wide screens, stacked on phones; an empty panel keeps its column. */}
           <div className="home-panels">
-            <HomeOpportunityRail
-              intentcasts={opportunityIntentcasts}
-              activeCategory={viewModel.activeCategory}
-              onCategoryChange={handleOpportunityCategoryChange}
-              categoryCounts={viewModel.categoryCounts}
-              opportunitiesFeedLoading={opportunitiesFeedLoading}
-              opportunitiesFeedError={opportunitiesQuery.isError}
-              opportunitiesHasMore={opportunitiesHasMore}
-              opportunitiesLoadingMore={opportunitiesLoadingMore}
-              onLoadMoreOpportunities={loadMoreOpportunities}
-              viewerPersonId={authPersonId}
-              canManageWallPins={auth.status === "authenticated" && (auth.person.role === "admin" || auth.person.role === "super_admin") && !auth.person.isDemo}
-              bulletinRepliesFeed={bulletinRepliesQuery.data ?? undefined}
-              bulletinRepliesLoading={bulletinRepliesFeedLoading}
-            />
+            <HomeOpportunitiesPanel />
             <HomeRequestsPanel />
           </div>
           <YourReachoutsCard />
