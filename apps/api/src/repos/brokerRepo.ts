@@ -6,8 +6,12 @@ import type { NoteDetails } from "../lib/noteDetails.js";
 
 type Db = Pool | PoolClient;
 
-export type BrokerKind = "referral" | "hiring";
-export type BrokerRequestStatus = "open" | "connected" | "expired";
+export type BrokerKind = "referral" | "hiring" | "startups" | "general";
+/** Brokered: we ask each eligible alum, first yes wins. Shown: it appears in their Opportunities for you. */
+export type BrokerDeliveryMode = "brokered" | "shown";
+export type BrokeredKind = "referral" | "hiring";
+export type ShownKind = "startups" | "general";
+export type BrokerRequestStatus = "open" | "connected" | "expired" | "closed";
 export type BrokerAskStatus = "asked" | "accepted" | "declined" | "withdrawn";
 
 /** Members who can be asked: active, finished profile, visible to the asker (demo sees demo only). */
@@ -27,31 +31,48 @@ export interface BrokerRequestRow {
   kind: BrokerKind;
   asker_person_id: string;
   intentcast_id: string | null;
-  company: string;
-  job_function: string;
+  delivery_mode: BrokerDeliveryMode;
+  /** Brokered requests only (null on shown requests). */
+  company: string | null;
+  job_function: string | null;
   experience_band: string | null;
   role_title: string | null;
   job_url: string | null;
+  /** Shown requests: the asker's headline. */
+  title: string | null;
   message: string;
   details: NoteDetails | null;
+  targeting: unknown;
   status: BrokerRequestStatus;
+  /** Brokered: alumni asked. Shown: alumni it was shown to. */
   asked_count: number;
   expires_at: Date;
   contact_request_id: string | null;
   first_seen_at: Date | null;
   connected_at: Date | null;
   expired_at: Date | null;
+  closed_at: Date | null;
   created_at: Date;
+}
+
+/** Someone who tapped "I can help" on the asker's shown request (each has their own conversation). */
+export interface ShownResponder {
+  personId: string;
+  fullName: string | null;
+  respondedAt: Date;
 }
 
 export interface AskerRequestView {
   id: string;
   kind: BrokerKind;
-  company: string;
-  jobFunction: JobFunction;
+  deliveryMode: BrokerDeliveryMode;
+  company: string | null;
+  jobFunction: JobFunction | null;
   experienceBand: ExperienceBand | null;
   roleTitle: string | null;
   jobUrl: string | null;
+  title: string | null;
+  message: string;
   status: BrokerRequestStatus;
   askedCount: number;
   seenCount: number;
@@ -60,15 +81,31 @@ export interface AskerRequestView {
   firstSeenAt: Date | null;
   connectedAt: Date | null;
   expiredAt: Date | null;
+  closedAt: Date | null;
   intentcastId: string | null;
   /** Who said yes (name and profile link only: no contact is shared; they talk in the conversation). */
   connection: { personId: string; fullName: string | null } | null;
+  /** Shown requests: everyone who tapped "I can help", newest first (empty on brokered requests). */
+  responders: ShownResponder[];
+}
+
+/** A shown request in a targeted alum's Opportunities for you. */
+export interface ShownRequestView {
+  requestId: string;
+  kind: ShownKind;
+  title: string;
+  message: string;
+  shownAt: Date;
+  expiresAt: Date;
+  asker: HelperAskView["asker"];
+  /** When the viewer tapped "I can help" (their conversation is attached by the route), or null. */
+  respondedAt: Date | null;
 }
 
 export interface HelperAskView {
   askId: string;
   requestId: string;
-  kind: BrokerKind;
+  kind: BrokeredKind;
   status: BrokerAskStatus;
   requestStatus: BrokerRequestStatus;
   askedAt: Date;
@@ -88,6 +125,16 @@ export interface HelperAskView {
     batchYear: number | null;
     departmentCode: string | null;
   };
+}
+
+export interface ShownRequestForHelpRow {
+  id: string;
+  kind: ShownKind;
+  asker_person_id: string;
+  status: BrokerRequestStatus;
+  expires_at: Date;
+  in_audience: boolean;
+  already_responded: boolean;
 }
 
 export interface AskForResponseRow {
@@ -111,15 +158,19 @@ function mapRequestView(r: BrokerRequestRow & {
   seen_count: string | number;
   connection_person_id: string | null;
   connection_full_name: string | null;
+  responders: Array<{ person_id: string; full_name: string | null; responded_at: string }> | null;
 }): AskerRequestView {
   return {
     id: r.id,
     kind: r.kind,
+    deliveryMode: r.delivery_mode,
     company: r.company,
-    jobFunction: isJobFunction(r.job_function) ? r.job_function : "other",
+    jobFunction: r.job_function === null ? null : isJobFunction(r.job_function) ? r.job_function : "other",
     experienceBand: isExperienceBand(r.experience_band) ? r.experience_band : null,
     roleTitle: r.role_title,
     jobUrl: r.job_url,
+    title: r.title,
+    message: r.message,
     status: r.status,
     askedCount: Number(r.asked_count),
     seenCount: Number(r.seen_count),
@@ -128,44 +179,61 @@ function mapRequestView(r: BrokerRequestRow & {
     firstSeenAt: r.first_seen_at,
     connectedAt: r.connected_at,
     expiredAt: r.expired_at,
+    closedAt: r.closed_at,
     intentcastId: r.intentcast_id,
     connection: r.connection_person_id
       ? { personId: r.connection_person_id, fullName: r.connection_full_name }
-      : null
+      : null,
+    responders: (r.responders ?? []).map((x) => ({ personId: x.person_id, fullName: x.full_name, respondedAt: new Date(x.responded_at) }))
   };
 }
+
+/** Members currently at one of the asker's own current companies (by main company name). */
+const ASKER_OWN_COMPANY_SQL = (askerParam: string) => `lower(${COMPANY_NAME_SQL}) IN (
+          SELECT lower(COALESCE(acanon.name, aorg.name)::text)
+          FROM occupations aocc
+          JOIN organizations aorg ON aorg.id = aocc.organization_id
+          LEFT JOIN organizations acanon ON acanon.id = aorg.canonical_organization_id
+          WHERE aocc.person_id = ${askerParam}::uuid AND aocc.is_current
+        )`;
 
 export class BrokerRepo {
   constructor(private readonly db: Db) {}
 
   /**
-   * Companies where alumni work now, with how many could be asked for a referral. Unlike the
-   * "Open to referrals" list, everyone currently at the company counts (approved for now).
+   * Company names for the referral search, only once the asker has typed something (approved: no list
+   * before typing, and never how many alumni work there). Companies where alumni work now, except the
+   * asker's own current company; names starting with the text first, then names containing it.
    */
-  async referralCompanies(askerPersonId: string, askerIsDemo: boolean, limit: number): Promise<Array<{ company: string; alumni: number }>> {
-    const r = await this.db.query<{ company: string; alumni: string }>(
+  async searchReferralCompanies(query: string, askerPersonId: string, askerIsDemo: boolean, limit: number): Promise<string[]> {
+    const q = query.replace(/\s+/g, " ").trim().toLowerCase();
+    if (!q) return [];
+    const r = await this.db.query<{ company: string }>(
       `
-      SELECT ${COMPANY_NAME_SQL} AS company, COUNT(DISTINCT p.id)::text AS alumni
-      FROM occupations occ
-      JOIN organizations org ON org.id = occ.organization_id
-      LEFT JOIN organizations canon ON canon.id = org.canonical_organization_id
-      JOIN people p ON p.id = occ.person_id
-      WHERE occ.is_current
-        AND org.approval_status <> 'rejected'
-        AND ${helperBaseSql("p", askerIsDemo)}
-        AND p.id <> $1::uuid
-      GROUP BY 1
-      ORDER BY COUNT(DISTINCT p.id) DESC, lower(${COMPANY_NAME_SQL})
+      SELECT company FROM (
+        SELECT DISTINCT ${COMPANY_NAME_SQL} AS company
+        FROM occupations occ
+        JOIN organizations org ON org.id = occ.organization_id
+        LEFT JOIN organizations canon ON canon.id = org.canonical_organization_id
+        JOIN people p ON p.id = occ.person_id
+        WHERE occ.is_current
+          AND org.approval_status <> 'rejected'
+          AND strpos(lower(${COMPANY_NAME_SQL}), $3) > 0
+          AND ${helperBaseSql("p", askerIsDemo)}
+          AND p.id <> $1::uuid
+          AND NOT ${ASKER_OWN_COMPANY_SQL("$1")}
+      ) c
+      ORDER BY (left(lower(company), char_length($3)) = $3) DESC, lower(company)
       LIMIT $2
       `,
-      [askerPersonId, limit]
+      [askerPersonId, limit, q]
     );
-    return r.rows.map((row) => ({ company: row.company, alumni: Number(row.alumni) }));
+    return r.rows.map((row) => row.company);
   }
 
   /**
    * Everyone currently at the company (by its main company's name, case-insensitive), except the
-   * asker. Returns the company's display name as members see it, or null when nobody is there.
+   * asker, and nobody at all when it is the asker's own current company (approved). Returns the company's display name as members see it, or null when nobody is there.
    */
   async referralHelpers(company: string, askerPersonId: string, askerIsDemo: boolean): Promise<{ company: string | null; helperIds: string[] }> {
     const r = await this.db.query<{ person_id: string; company: string }>(
@@ -180,6 +248,7 @@ export class BrokerRepo {
         AND lower(${COMPANY_NAME_SQL}) = lower($1)
         AND ${helperBaseSql("p", askerIsDemo)}
         AND p.id <> $2::uuid
+        AND NOT ${ASKER_OWN_COMPANY_SQL("$2")}
       `,
       [company.trim(), askerPersonId]
     );
@@ -202,6 +271,45 @@ export class BrokerRepo {
     return r.rows.map((row) => row.id);
   }
 
+  /**
+   * Areas of experience (lower-cased keys) that occur in the text as substrings. The caller re-checks
+   * word boundaries, so substring over-matching here is harmless (same approach as Ask's lexicon).
+   */
+  async areaKeysInText(text: string): Promise<string[]> {
+    const r = await this.db.query<{ label_key: string }>(
+      `SELECT DISTINCT label_key FROM person_areas WHERE char_length(label_key) >= 2 AND strpos($1, label_key) > 0 LIMIT 200`,
+      [text.toLowerCase()]
+    );
+    return r.rows.map((row) => row.label_key);
+  }
+
+  /**
+   * Build a business: who sees it (approved). Members open to Advising or Collaboration, founders (same
+   * test as Ask's founder signal), and members with an area of experience named in the request.
+   */
+  async startupsAudience(areaKeys: string[], askerPersonId: string, askerIsDemo: boolean): Promise<string[]> {
+    const r = await this.db.query<{ id: string }>(
+      `
+      SELECT p.id
+      FROM people p
+      WHERE ${helperBaseSql("p", askerIsDemo)}
+        AND p.id <> $1::uuid
+        AND (
+          COALESCE(p.open_to_preferences -> 'selected', '[]'::jsonb) ?| ARRAY['advising', 'collaboration']
+          OR EXISTS (
+            SELECT 1 FROM occupations o
+            LEFT JOIN occupation_types ot ON ot.id = o.occupation_type_id
+            WHERE o.person_id = p.id
+              AND (ot.code = 'founded_venture' OR o.role_title ~* '(^|[^[:alnum:]])(co-?founder|founder)($|[^[:alnum:]])')
+          )
+          OR EXISTS (SELECT 1 FROM person_areas pa WHERE pa.person_id = p.id AND pa.label_key = ANY($2::text[]))
+        )
+      `,
+      [askerPersonId, areaKeys]
+    );
+    return r.rows.map((row) => row.id);
+  }
+
   async openReferralRequests(askerPersonId: string): Promise<Array<{ id: string; company: string }>> {
     const r = await this.db.query<{ id: string; company: string }>(
       `SELECT id, company FROM broker_requests WHERE asker_person_id = $1 AND kind = 'referral' AND status = 'open' AND expires_at > now()`,
@@ -220,14 +328,9 @@ export class BrokerRepo {
     return r.rows;
   }
 
-  async requestForIntentcast(intentcastId: string): Promise<BrokerRequestRow | null> {
-    const r = await this.db.query<BrokerRequestRow>(`SELECT * FROM broker_requests WHERE intentcast_id = $1`, [intentcastId]);
-    return r.rows[0] ?? null;
-  }
-
-  /** Creates the request and one ask per helper, in the caller's transaction. */
+  /** Creates a brokered request and one ask per helper, in the caller's transaction. */
   async createWithAsks(input: {
-    kind: BrokerKind;
+    kind: BrokeredKind;
     askerPersonId: string;
     intentcastId: string | null;
     company: string;
@@ -275,6 +378,138 @@ export class BrokerRepo {
     return { request, asks: asks.rows };
   }
 
+  /**
+   * Creates a shown request (Build a business, Something else) and its shown-to record, in the caller's
+   * transaction. asked_count holds how many it was shown to.
+   */
+  async createShown(input: {
+    kind: ShownKind;
+    askerPersonId: string;
+    title: string;
+    message: string;
+    targeting: unknown;
+    expiresAt: Date;
+    audienceIds: string[];
+  }): Promise<BrokerRequestRow> {
+    const req = await this.db.query<BrokerRequestRow>(
+      `
+      INSERT INTO broker_requests (kind, delivery_mode, asker_person_id, title, message, targeting, expires_at, asked_count)
+      VALUES ($1, 'shown', $2, $3, $4, $5::jsonb, $6, $7)
+      RETURNING *
+      `,
+      [input.kind, input.askerPersonId, input.title, input.message, JSON.stringify(input.targeting ?? null), input.expiresAt, input.audienceIds.length]
+    );
+    const request = req.rows[0]!;
+    await this.db.query(
+      `
+      INSERT INTO broker_request_audience (request_id, person_id)
+      SELECT $1, unnest($2::uuid[])
+      ON CONFLICT (request_id, person_id) DO NOTHING
+      `,
+      [request.id, input.audienceIds]
+    );
+    return request;
+  }
+
+  /**
+   * Open shown requests targeted at this member (their Opportunities for you), newest first, with
+   * whether they already offered help. Their own requests never appear (the audience excludes the asker).
+   */
+  async shownForViewer(personId: string, limit: number): Promise<ShownRequestView[]> {
+    const r = await this.db.query<{
+      request_id: string;
+      kind: ShownKind;
+      title: string;
+      message: string;
+      shown_at: Date;
+      expires_at: Date;
+      responded_at: Date | null;
+      asker_id: string;
+      asker_full_name: string | null;
+      asker_email_domain: string | null;
+      asker_batch_year: number | null;
+      asker_department_code: string | null;
+    }>(
+      `
+      SELECT br.id AS request_id, br.kind, br.title, br.message, au.shown_at, br.expires_at,
+        resp.created_at AS responded_at,
+        a.id AS asker_id, a.full_name AS asker_full_name,
+        split_part(lower(a.institutional_email::text), '@', 2) AS asker_email_domain,
+        a.batch_year AS asker_batch_year, d.code AS asker_department_code
+      FROM broker_request_audience au
+      JOIN broker_requests br ON br.id = au.request_id
+      JOIN people a ON a.id = br.asker_person_id
+      LEFT JOIN departments d ON d.id = a.department_id
+      LEFT JOIN broker_request_responses resp ON resp.request_id = br.id AND resp.helper_person_id = au.person_id
+      WHERE au.person_id = $1
+        AND br.delivery_mode = 'shown'
+        AND br.status = 'open'
+        AND br.expires_at > now()
+        AND a.deleted_at IS NULL
+        AND a.suspended_at IS NULL
+      ORDER BY au.shown_at DESC, br.id
+      LIMIT $2
+      `,
+      [personId, limit]
+    );
+    return r.rows.map((row) => ({
+      requestId: row.request_id,
+      kind: row.kind,
+      title: row.title,
+      message: row.message,
+      shownAt: row.shown_at,
+      expiresAt: row.expires_at,
+      respondedAt: row.responded_at,
+      asker: {
+        personId: row.asker_id,
+        fullName: row.asker_full_name,
+        institutionName: row.asker_email_domain ? (DOMAIN_DIRECTORY[row.asker_email_domain]?.institution ?? null) : null,
+        batchYear: row.asker_batch_year,
+        departmentCode: row.asker_department_code
+      }
+    }));
+  }
+
+  /** A shown request as seen by someone offering help (locked in the caller's transaction when asked). */
+  async shownRequestForHelp(requestId: string, helperPersonId: string, lock: boolean): Promise<ShownRequestForHelpRow | null> {
+    const r = await this.db.query<ShownRequestForHelpRow>(
+      `
+      SELECT br.id, br.kind, br.asker_person_id, br.status, br.expires_at,
+        EXISTS (SELECT 1 FROM broker_request_audience au WHERE au.request_id = br.id AND au.person_id = $2) AS in_audience,
+        EXISTS (SELECT 1 FROM broker_request_responses x WHERE x.request_id = br.id AND x.helper_person_id = $2) AS already_responded
+      FROM broker_requests br
+      WHERE br.id = $1 AND br.delivery_mode = 'shown'
+      ${lock ? "FOR UPDATE OF br" : ""}
+      `,
+      [requestId, helperPersonId]
+    );
+    return r.rows[0] ?? null;
+  }
+
+  /** Records "I can help". False when this helper already responded. */
+  async insertResponse(requestId: string, helperPersonId: string): Promise<boolean> {
+    const r = await this.db.query(
+      `
+      INSERT INTO broker_request_responses (request_id, helper_person_id) VALUES ($1, $2)
+      ON CONFLICT (request_id, helper_person_id) DO NOTHING
+      `,
+      [requestId, helperPersonId]
+    );
+    return (r.rowCount ?? 0) > 0;
+  }
+
+  /** The asker closes their open shown request. Conversations already started stay as they are. */
+  async closeShown(requestId: string, askerPersonId: string): Promise<boolean> {
+    const r = await this.db.query(
+      `
+      UPDATE broker_requests SET status = 'closed', closed_at = now()
+      WHERE id = $1 AND asker_person_id = $2 AND delivery_mode = 'shown' AND status = 'open'
+      `,
+      [requestId, askerPersonId]
+    );
+    return (r.rowCount ?? 0) > 0;
+  }
+
   async setDeliveryChannel(askId: string, channel: "whatsapp"): Promise<void> {
     await this.db.query(`UPDATE broker_asks SET delivery_channel = $2 WHERE id = $1`, [askId, channel]);
   }
@@ -301,12 +536,19 @@ export class BrokerRepo {
       seen_count: string;
       connection_person_id: string | null;
       connection_full_name: string | null;
+      responders: Array<{ person_id: string; full_name: string | null; responded_at: string }> | null;
     }>(
       `
       SELECT br.*,
         (SELECT COUNT(*) FROM broker_asks ba WHERE ba.request_id = br.id AND ba.seen_at IS NOT NULL)::text AS seen_count,
         cr.recipient_person_id AS connection_person_id,
-        hp.full_name AS connection_full_name
+        hp.full_name AS connection_full_name,
+        (
+          SELECT json_agg(json_build_object('person_id', rp.id, 'full_name', rp.full_name, 'responded_at', x.created_at)
+                          ORDER BY x.created_at DESC)
+          FROM broker_request_responses x JOIN people rp ON rp.id = x.helper_person_id
+          WHERE x.request_id = br.id
+        ) AS responders
       FROM broker_requests br
       LEFT JOIN contact_requests cr ON cr.id = br.contact_request_id
       LEFT JOIN people hp ON hp.id = cr.recipient_person_id
@@ -327,7 +569,7 @@ export class BrokerRepo {
     const r = await this.db.query<{
       ask_id: string;
       request_id: string;
-      kind: BrokerKind;
+      kind: BrokeredKind;
       ask_status: BrokerAskStatus;
       request_status: BrokerRequestStatus;
       asked_at: Date;
@@ -492,7 +734,10 @@ export class BrokerRepo {
     return (r.rowCount ?? 0) > 0;
   }
 
-  /** Closes open requests whose window has passed and withdraws their asks. Returns the closed requests. */
+  /**
+   * Closes open requests whose window has passed (brokered: 2 days, shown: 7) and withdraws any asks
+   * still waiting. Returns the closed requests.
+   */
   async expireDue(limit: number): Promise<BrokerRequestRow[]> {
     const r = await this.db.query<BrokerRequestRow>(
       `
@@ -518,10 +763,10 @@ export class BrokerRepo {
     return r.rows;
   }
 
-  /** Requests that closed with nobody found, for the asker's notifications. */
+  /** Brokered requests that closed with nobody found, for the asker's notifications. */
   async expiredForAsker(askerPersonId: string, limit: number): Promise<BrokerRequestRow[]> {
     const r = await this.db.query<BrokerRequestRow>(
-      `SELECT * FROM broker_requests WHERE asker_person_id = $1 AND status = 'expired' ORDER BY expired_at DESC LIMIT $2`,
+      `SELECT * FROM broker_requests WHERE asker_person_id = $1 AND status = 'expired' AND delivery_mode = 'brokered' ORDER BY expired_at DESC LIMIT $2`,
       [askerPersonId, limit]
     );
     return r.rows;
@@ -529,7 +774,7 @@ export class BrokerRepo {
 
   async countExpiredForAsker(askerPersonId: string): Promise<number> {
     const r = await this.db.query<{ n: string }>(
-      `SELECT COUNT(*)::text AS n FROM broker_requests WHERE asker_person_id = $1 AND status = 'expired'`,
+      `SELECT COUNT(*)::text AS n FROM broker_requests WHERE asker_person_id = $1 AND status = 'expired' AND delivery_mode = 'brokered'`,
       [askerPersonId]
     );
     return Number(r.rows[0]?.n ?? 0);

@@ -23,7 +23,7 @@ export const HOME_REQUESTS_MAX = 5;
  * Home's "Requests for you": what other members want from you, as one list. Brokered referral and
  * hiring asks, and direct reachouts. Each is a compact row (who, what, New) that opens as a pop-up
  * (like the forms): their note, the job description, what saying yes means, and Accept / Decline.
- * Replies to your own Wall posts stay in Notifications. Empty: one short line, the column stays.
+ * Empty: one short line, the column stays.
  */
 export function HomeRequestsPanel() {
   const auth = useAuth();

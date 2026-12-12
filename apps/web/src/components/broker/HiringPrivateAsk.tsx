@@ -19,15 +19,17 @@ const EXPERIENCE_OPTIONS = EXPERIENCE_BANDS.map((b) => ({ value: b, label: EXPER
 
 type Props = {
   /** From the Ask question: the role's function and title, and a company if one was named. */
-  prefill: { jobFunction: JobFunction | null; roleTitle: string | null; company: string | null };
+  prefill?: { jobFunction: JobFunction | null; roleTitle: string | null; company: string | null };
   onClose: () => void;
 };
 
+const NO_PREFILL = { jobFunction: null, roleTitle: null, company: null };
+
 /**
- * Ask's Find candidates → "Ask them privately if they're interested": no Wall post. We ask alumni
- * with this function and experience on the hirer's behalf and connect whoever says yes (2-day window).
+ * Hiring (Career help → Hiring, or Ask's hiring choices): we privately ask alumni with this function
+ * and experience on the hirer's behalf and connect whoever says yes (2-day window). There is no Wall.
  */
-export function HiringPrivateAsk({ prefill, onClose }: Props) {
+export function HiringPrivateAsk({ prefill = NO_PREFILL, onClose }: Props) {
   const queryClient = useQueryClient();
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -109,8 +111,8 @@ export function HiringPrivateAsk({ prefill, onClose }: Props) {
         {done ? (
           <div role="status">
             <p className="broker-note">
-              We&apos;ve privately asked {alumniCount(done.askedCount)} if they&apos;re interested. Nothing goes on the Wall, and you&apos;ll
-              be connected with whoever says yes.
+              We&apos;ve privately asked {alumniCount(done.askedCount)} if they&apos;re interested. You&apos;ll be connected with whoever
+              says yes.
             </p>
             <BrokerProgress request={done} />
             <FormActions primary={{ label: "Done", onClick: onClose }} />
@@ -123,7 +125,7 @@ export function HiringPrivateAsk({ prefill, onClose }: Props) {
               void send();
             }}
           >
-            <p className="match-dialog__body">Nothing goes on the Wall. We ask alumni with this function and experience, and connect you with whoever says yes.</p>
+            <p className="match-dialog__body">We privately ask alumni with this function and experience, and connect you with whoever says yes.</p>
             <TapPills label="Which function?" options={FUNCTION_OPTIONS} value={jobFunction} onChange={setJobFunction} />
             <TapPills label="Experience level?" options={EXPERIENCE_OPTIONS} value={experience} onChange={setExperience} />
             <div className="match-dialog__pair">

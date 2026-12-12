@@ -6,6 +6,7 @@ import { generateOpaqueToken, hashSecret } from "../src/lib/crypto.js";
 import { SessionRepo } from "../src/repos/sessionRepo.js";
 import { SESSION_COOKIE } from "./helpers/login.js";
 import { TEST_DEGREE_ID_SQL, TEST_DEPARTMENT_ID_SQL } from "./helpers/identity.js";
+import { seedWallPost } from "./helpers/wallSeed.js";
 
 /**
  * Business progress steps (migration 068): an author closes a request as resolved with an outcome.
@@ -42,7 +43,7 @@ describe("Resolve a request (requires DB)", () => {
   const req = (method: "GET" | "POST" | "PATCH", url: string, who: Member, payload?: unknown) =>
     app.inject({ method, url, headers: { cookie: who.cookie }, ...(payload !== undefined ? { payload: payload as object } : {}) });
   const newPost = async (who: Member) =>
-    ((await req("POST", "/v1/intentcasts", who, { category: "collaboration", kind: "ask", content: `Looking for distributors ${R}-${n++}` })).json() as {
+    ((await seedWallPost(app, who.id, { category: "collaboration", kind: "ask", content: `Looking for distributors ${R}-${n++}` })).json() as {
       intentcast: { id: string };
     }).intentcast.id;
   const row = async (id: string) =>

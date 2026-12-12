@@ -5,7 +5,7 @@ import { Nav } from "../components/Nav";
 import { MatchIntentChips } from "../components/MatchIntentChips";
 import { MatchReachOutDialog } from "../components/MatchReachOutDialog";
 import { SearchResultRow } from "../components/SearchResultRow";
-import { PostBulletinFlow, type PostBulletinFlowHandle } from "../components/PostBulletinFlow";
+import { RequestComposer, type RequestComposerHandle } from "../components/broker/RequestComposer";
 import { AskHiringChoice, type AskHiringAction } from "../components/AskHiringChoice";
 import { HiringPrivateAsk } from "../components/broker/HiringPrivateAsk";
 import { functionForRoleLabel } from "../lib/jobFunctions";
@@ -15,7 +15,7 @@ import {
   MATCH_QUESTION_MIN,
   buildMatchSearch,
   askParamsFromMatch,
-  bulletinCategoryForMatch,
+  requestKindForMatch,
   matchParamsFromAsk,
   matchResultAsProfile,
   fetchMatches,
@@ -67,7 +67,7 @@ export function AskMode() {
   const reachId = rawParams.get("reach");
   const viaWhatsApp = rawParams.get("via") === "whatsapp";
   const [autoDismissed, setAutoDismissed] = useState(false);
-  const bulletinFlowRef = useRef<PostBulletinFlowHandle>(null);
+  const composerRef = useRef<RequestComposerHandle>(null);
   // Hiring: which choice the hirer made for this exact search ("find" shows the candidates).
   const [hiringPick, setHiringPick] = useState<{ key: string; action: AskHiringAction } | null>(null);
   const [privateAskOpen, setPrivateAskOpen] = useState(false);
@@ -137,18 +137,18 @@ export function AskMode() {
   const hiringPrefill = { jobFunction: functionForRoleLabel(hiringRole), roleTitle: hiringRole || null, company: data?.intent.company ?? null };
   const showingCandidates = isHiring && hiringPick?.key === searchKey && hiringPick.action === "find";
   const onHiringPick = (action: AskHiringAction) => {
-    if (action === "share") {
-      bulletinFlowRef.current?.open({ category: "hiring", hiring: hiringPrefill });
+    if (action === "ask") {
+      setPrivateAskOpen(true);
       return;
     }
     if (action === "find") setHiringPick({ key: searchKey, action });
   };
 
-  const postAsBulletin = () => {
-    bulletinFlowRef.current?.open({
-      category: bulletinCategoryForMatch(data?.intent.category ?? null),
-      headline: state.question,
-    });
+  /** "Ask alumni for me": the question becomes a request we route to the right alumni (no Wall). */
+  const askAlumniForMe = () => {
+    const kind = requestKindForMatch(data?.intent.category ?? null);
+    if (kind === "referral") composerRef.current?.open({ category: "referral", company: data?.intent.company ?? null });
+    else composerRef.current?.open({ category: kind, title: state.question });
   };
 
   const people = data?.people ?? [];
@@ -259,13 +259,10 @@ export function AskMode() {
             ) : isHiring && data.results.length === 0 ? (
               <div className="match-page__state">
                 <p className="match-page__state-title">No alum on Alma Mater does this role yet.</p>
-                <p className="match-page__state-copy">Ask matching alumni privately, or share the role on the Wall.</p>
+                <p className="match-page__state-copy">We can privately ask alumni with this function and experience for you.</p>
                 <div className="ask-hiring__actions">
                   <button type="button" className="btn btn--primary" onClick={() => setPrivateAskOpen(true)}>
                     Ask alumni privately
-                  </button>
-                  <button type="button" className="btn btn--secondary" onClick={() => onHiringPick("share")}>
-                    Share the role
                   </button>
                 </div>
               </div>
@@ -273,10 +270,10 @@ export function AskMode() {
               <div className="match-page__state">
                 <p className="match-page__state-title">No alum on Alma Mater matches this yet.</p>
                 <p className="match-page__state-copy">
-                  Post it as a bulletin so the right alum can find you, or loosen a filter.
+                  Ask alumni for me: we&apos;ll reach the alumni who match, or loosen a filter.
                 </p>
-                <button type="button" className="btn btn--secondary" onClick={postAsBulletin}>
-                  Post this as a bulletin
+                <button type="button" className="btn btn--secondary" onClick={askAlumniForMe}>
+                  Ask alumni for me
                 </button>
               </div>
             ) : (
@@ -301,13 +298,9 @@ export function AskMode() {
                 {renderCards(data.results, people.length)}
                 <p className="match-page__footnote">
                   Matches use only what alumni have added to their profiles.{" "}
-                  {isHiring ? (
-                    <button type="button" className="match-page__inline-link" onClick={() => onHiringPick("share")}>
-                      Share the role on the Wall instead.
-                    </button>
-                  ) : (
-                    <button type="button" className="match-page__inline-link" onClick={postAsBulletin}>
-                      Not quite right? Post this as a bulletin.
+                  {isHiring ? null : (
+                    <button type="button" className="match-page__inline-link" onClick={askAlumniForMe}>
+                      Not quite right? Ask alumni for me.
                     </button>
                   )}
                 </p>
@@ -350,7 +343,7 @@ export function AskMode() {
         />
       ) : null}
       {privateAskOpen ? <HiringPrivateAsk prefill={hiringPrefill} onClose={() => setPrivateAskOpen(false)} /> : null}
-      <PostBulletinFlow ref={bulletinFlowRef} />
+      <RequestComposer ref={composerRef} />
     </div>
   );
 }

@@ -1,12 +1,16 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   brokerKeys,
   brokerRequestTitle,
+  closeShownRequest,
   conversationLinkLabel,
   conversationPath,
   fetchBrokerRequests,
+  shownProgressLabel,
   type BrokerConversationSummary,
+  type BrokerRequest,
 } from "../../lib/broker";
 import { useBrokerAsks } from "../../hooks/useBrokerAsks";
 import { EXPERIENCE_BAND_LABELS, JOB_FUNCTION_LABELS } from "../../lib/jobFunctions";
@@ -20,12 +24,25 @@ function firstNameOf(name: string): string {
   return name.split(/\s+/)[0] || name;
 }
 
-/** The way into a connected request's conversation, with how many messages you haven't read. */
-export function ConversationLink({ requestId, summary, name }: { requestId: string; summary: BrokerConversationSummary; name: string }) {
+/**
+ * The way into a request's conversation, with how many messages you haven't read. The asker of a shown
+ * request passes the helper (withPersonId): each helper has their own conversation.
+ */
+export function ConversationLink({
+  requestId,
+  summary,
+  name,
+  withPersonId = null,
+}: {
+  requestId: string;
+  summary: BrokerConversationSummary;
+  name: string;
+  withPersonId?: string | null;
+}) {
   const label = conversationLinkLabel(summary, firstNameOf(name));
   return (
     <Link
-      to={conversationPath(requestId)}
+      to={conversationPath(requestId, withPersonId)}
       className={`btn ${summary.unreadCount > 0 ? "btn--primary" : "btn--secondary"} broker-card__convo`}
       aria-label={summary.unreadCount > 0 ? `${label} from ${name}` : `${label}: conversation with ${name}`}
     >
@@ -35,7 +52,61 @@ export function ConversationLink({ requestId, summary, name }: { requestId: stri
   );
 }
 
-/** "Your requests": the asker's progress for each brokered request. Hidden when there are none. */
+/**
+ * A shown request on "Your requests": who it reached, everyone who offered help (each with a way into
+ * your conversation with them), and Close while it's open.
+ */
+function ShownRequestCard({ r }: { r: BrokerRequest }) {
+  const queryClient = useQueryClient();
+  const [closing, setClosing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const close = async () => {
+    setClosing(true);
+    setError(null);
+    const { error: err } = await closeShownRequest(r.id);
+    setClosing(false);
+    if (err) {
+      setError(err.message ?? "Couldn't close it. Try again.");
+      return;
+    }
+    void queryClient.invalidateQueries({ queryKey: brokerKeys.all });
+  };
+  return (
+    <article className="broker-card" aria-label={brokerRequestTitle(r)}>
+      <div className="broker-card__head">
+        <p className="broker-card__title">{brokerRequestTitle(r)}</p>
+        <p className="broker-card__meta">{shownProgressLabel(r)}</p>
+      </div>
+      {r.responders.length > 0 ? (
+        <ul className="broker-card__responders" aria-label="Alumni who offered help">
+          {r.responders.map((x) => {
+            const name = x.fullName?.trim() || "An alum";
+            return (
+              <li key={x.personId} className="broker-card__responder">
+                <Link to={`/profiles/${x.personId}`}>{name}</Link>
+                {x.conversation ? <ConversationLink requestId={r.id} summary={x.conversation} name={name} withPersonId={x.personId} /> : null}
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+      {r.status === "open" ? (
+        <div className="broker-card__actions">
+          <Button type="button" variant="secondary" disabled={closing} onClick={() => void close()}>
+            {closing ? "Closing…" : "Close request"}
+          </Button>
+        </div>
+      ) : null}
+      {error ? (
+        <p className="broker-card__error" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </article>
+  );
+}
+
+/** "Your requests": the asker's progress for each request. Hidden when there are none. */
 export function BrokerRequestsSection({ enabled }: { enabled: boolean }) {
   const q = useQuery({ queryKey: brokerKeys.requests(), queryFn: ({ signal }) => fetchBrokerRequests(signal), enabled });
   const requests = q.data ?? [];
@@ -45,8 +116,11 @@ export function BrokerRequestsSection({ enabled }: { enabled: boolean }) {
       <h2 id="broker-requests-title" className="broker-section__title">
         Your requests
       </h2>
-      <p className="broker-section__sub">We ask alumni for you. You only hear when someone says yes.</p>
-      {requests.map((r) => (
+      <p className="broker-section__sub">We reach the right alumni for you. You never see who said no.</p>
+      {requests.map((r) =>
+        r.deliveryMode === "shown" ? (
+          <ShownRequestCard key={r.id} r={r} />
+        ) : (
         <article key={r.id} className="broker-card" aria-label={brokerRequestTitle(r)}>
           <div className="broker-card__head">
             <p className="broker-card__title">{brokerRequestTitle(r)}</p>
@@ -66,7 +140,8 @@ export function BrokerRequestsSection({ enabled }: { enabled: boolean }) {
             </>
           ) : null}
         </article>
-      ))}
+        ),
+      )}
     </section>
   );
 }

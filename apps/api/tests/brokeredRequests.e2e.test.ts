@@ -12,7 +12,9 @@ import { referralNote } from "./helpers/note.js";
  * Brokered requests (migration 076), end to end: referral asks everyone at the company, the first yes
  * connects as an accepted reachout, the others are withdrawn, declines stay private, and requests
  * close after 2 days. Hiring asks members by function and experience (from graduation year).
- * Requires a disposable test database (DATABASE_URL) with migrations through 076. No emails are sent.
+ * Routed requests (migration 081): Build a business and Something else are shown to who matches, and
+ * "I can help" opens a conversation per helper. Requires a disposable test database (DATABASE_URL) with
+ * migrations through 081. No emails are sent.
  */
 type App = Awaited<ReturnType<typeof createApp>>;
 const R = `${Date.now()}`;
@@ -130,30 +132,20 @@ describe("Brokered requests (requires DB)", () => {
     expect(await (await req("GET", "/v1/broker-asks", helper)).json().asks).toEqual([]);
   });
 
-  it("hiring: asks members with the post's function and experience, from the poster's own post", async () => {
+  it("hiring: asks members with the role's function and experience, never from a Wall post", async () => {
     const now = new Date().getUTCFullYear();
-    const poster = await member();
+    const hirer = await member();
     const match = await member({ jobFunction: "product", batch: now - 4 });
     const wrongFunction = await member({ jobFunction: "sales", batch: now - 4 });
     const wrongLevel = await member({ jobFunction: "product", batch: now - 10 });
-    const post = await req("POST", "/v1/intentcasts", poster, {
-      category: "hiring",
-      content: "Small payments team, you'd own the refunds flow end to end. Reach out with what you've shipped.",
-      hiring: { jobFunction: "product", roleTitle: "Product Manager", experience: "3_7", location: "Bengaluru", company: `Hireco ${R}`, respondVia: "reachout" }
-    });
-    expect(post.statusCode, post.body).toBe(201);
-    const intentcast = post.json().intentcast as { id: string; hiring: { jobFunction: string; experience: string } };
-    expect(intentcast.hiring).toMatchObject({ jobFunction: "product", experience: "3_7", respondVia: "reachout" });
-
-    const asked = await req("POST", "/v1/broker-requests", poster, { kind: "hiring", intentcastId: intentcast.id });
-    expect(asked.statusCode, asked.body).toBe(201);
+    const role = { jobFunction: "product", experience: "3_7", roleTitle: "Product Manager", company: `Hireco ${R}`, message: "Small payments team, you'd own refunds end to end." };
+    expect((await req("POST", "/v1/broker-requests", hirer, { kind: "hiring", role })).statusCode).toBe(201);
     const asks = async (who: Member) => (await req("GET", "/v1/broker-asks", who)).json().asks as unknown[];
     expect(await asks(match)).toHaveLength(1);
     expect(await asks(wrongFunction)).toHaveLength(0);
     expect(await asks(wrongLevel)).toHaveLength(0);
-
-    const again = await req("POST", "/v1/broker-requests", poster, { kind: "hiring", intentcastId: intentcast.id });
-    expect(again.statusCode).toBe(409);
+    // The old "from my Wall post" form is gone.
+    expect((await req("POST", "/v1/broker-requests", hirer, { kind: "hiring", intentcastId: "00000000-0000-4000-8000-000000000000" })).statusCode).toBe(400);
   });
 
   it("hiring from Ask: asks matching members privately with no Wall post; one open per function and level", async () => {
@@ -167,19 +159,93 @@ describe("Brokered requests (requires DB)", () => {
     const asks = (await req("GET", "/v1/broker-asks", match)).json().asks as Array<{ kind: string; message: string; company: string }>;
     expect(asks).toEqual([expect.objectContaining({ kind: "hiring", company: `Hireco ${R}`, message: role.message })]);
     expect((await req("POST", "/v1/broker-requests", hirer, { kind: "hiring", role })).statusCode).toBe(409);
-    // Exactly one of a post or a role.
+    // A role is required.
     expect((await req("POST", "/v1/broker-requests", hirer, { kind: "hiring" })).statusCode).toBe(400);
   });
 
-  it("hiring posts need an apply link when people should apply via link", async () => {
-    const poster = await member();
-    const res = await req("POST", "/v1/intentcasts", poster, {
-      category: "hiring",
-      content: "Growing the design team in Pune; portfolio reviews this month.",
-      hiring: { jobFunction: "design", experience: "0_3", respondVia: "link" }
-    });
-    expect(res.statusCode).toBe(400);
-    expect(res.json().code).toBe("INTENTCAST_APPLY_LINK_REQUIRED");
+  it("referral: nobody at the asker's own company, and company names only once typed, never with counts", async () => {
+    const org = (await db.query<{ id: string }>(`INSERT INTO organizations (name, approval_status) VALUES ($1, 'approved') RETURNING id`, [`Owncorp ${R}`])).rows[0]!.id;
+    const asker = await member();
+    const colleague = await member();
+    await worksAt(asker, org);
+    await worksAt(colleague, org);
+    expect((await req("GET", "/v1/broker-requests/referral-companies", asker)).json()).toEqual({ companies: [] });
+    expect((await req("GET", `/v1/broker-requests/referral-companies?q=${encodeURIComponent(`Owncorp ${R}`)}`, asker)).json().companies).toEqual([]);
+    const outsider = await member();
+    expect((await req("GET", `/v1/broker-requests/referral-companies?q=${encodeURIComponent(`owncorp ${R}`)}`, outsider)).json().companies).toEqual([`Owncorp ${R}`]);
+    expect((await req("GET", `/v1/broker-requests/referral-eligible?company=${encodeURIComponent(`Owncorp ${R}`)}`, asker)).json().count).toBe(0);
+    const sent = await req("POST", "/v1/broker-requests", asker, { kind: "referral", jobFunction: "tech", note: referralNote({ company: `Owncorp ${R}` }) });
+    expect(sent.statusCode).toBe(422);
+  });
+
+  it("Something else: shown to the alumni Ask qualifies, I can help opens a conversation per helper, the asker closes it", async () => {
+    const org = (await db.query<{ id: string }>(`INSERT INTO organizations (name, approval_status) VALUES ($1, 'approved') RETURNING id`, [`Shownco ${R}`])).rows[0]!.id;
+    const asker = await member();
+    const h1 = await member();
+    const h2 = await member();
+    const elsewhere = await member();
+    await worksAt(h1, org);
+    await worksAt(h2, org);
+    const body = { kind: "general", title: `Intro to the team at Shownco ${R}`, message: `I'd like to understand how Shownco ${R} runs partnerships.` };
+
+    const vague = await req("POST", "/v1/broker-requests/audience-preview", asker, { kind: "general", title: "Need some help", message: "Anyone around who could help?" });
+    expect(vague.json()).toEqual({ count: 0, needsDetail: true });
+    expect((await req("POST", "/v1/broker-requests", asker, { kind: "general", title: "Need some help", message: "Anyone around who could help?" })).json().code).toBe("BROKER_NEEDS_DETAIL");
+    expect((await req("POST", "/v1/broker-requests/audience-preview", asker, body)).json()).toEqual({ count: 2, needsDetail: false });
+
+    const created = await req("POST", "/v1/broker-requests", asker, body);
+    expect(created.statusCode, created.body).toBe(201);
+    const request = created.json().request as { id: string; deliveryMode: string; askedCount: number; status: string };
+    expect(request).toMatchObject({ deliveryMode: "shown", askedCount: 2, status: "open" });
+
+    const forYou = async (who: Member) => (await req("GET", "/v1/broker-requests/for-you", who)).json().opportunities as Array<{ requestId: string; respondedAt: string | null }>;
+    expect((await forYou(h1)).map((o) => o.requestId)).toContain(request.id);
+    expect((await forYou(elsewhere)).map((o) => o.requestId)).not.toContain(request.id);
+    expect((await forYou(asker)).map((o) => o.requestId)).not.toContain(request.id);
+
+    expect((await req("POST", `/v1/broker-requests/${request.id}/help`, elsewhere, { message: "I can help" })).statusCode).toBe(404);
+    expect((await req("POST", `/v1/broker-requests/${request.id}/help`, h1, { message: "Happy to help, I run partnerships." })).statusCode).toBe(201);
+    expect((await req("POST", `/v1/broker-requests/${request.id}/help`, h1, { message: "Again" })).statusCode).toBe(409);
+    expect((await req("POST", `/v1/broker-requests/${request.id}/help`, h2, { message: "I can intro you too." })).statusCode).toBe(201);
+    expect((await forYou(h1)).find((o) => o.requestId === request.id)?.respondedAt).toBeTruthy();
+
+    // Each helper has their own conversation; the asker picks one with ?with=.
+    const h1View = (await req("GET", `/v1/broker-requests/${request.id}/conversation`, h1)).json().conversation;
+    expect(h1View).toMatchObject({ role: "helper", messages: [expect.objectContaining({ mine: true, body: "Happy to help, I run partnerships." })] });
+    expect((await req("GET", `/v1/broker-requests/${request.id}/conversation`, asker)).json().code).toBe("BROKER_CONVERSATION_HELPER_REQUIRED");
+    const withH2 = (await req("GET", `/v1/broker-requests/${request.id}/conversation?with=${h2.id}`, asker)).json().conversation;
+    expect(withH2).toMatchObject({ role: "asker", helperPersonId: h2.id, messages: [expect.objectContaining({ mine: false, body: "I can intro you too." })] });
+    const mine = (await req("GET", "/v1/broker-requests", asker)).json().requests.find((r: { id: string }) => r.id === request.id);
+    expect(mine.responders.map((x: { personId: string }) => x.personId).sort()).toEqual([h1.id, h2.id].sort());
+    expect(mine.responders.every((x: { conversation: { unreadCount: number } }) => x.conversation.unreadCount === 1)).toBe(true);
+    const notes = (await req("GET", "/v1/notifications", asker)).json().items as Array<{ kind: string; requestId?: string; withPersonId?: string }>;
+    expect(notes.filter((i) => i.kind === "broker_message_received" && i.requestId === request.id).map((i) => i.withPersonId).sort()).toEqual([h1.id, h2.id].sort());
+
+    expect((await req("POST", `/v1/broker-requests/${request.id}/close`, h1)).statusCode).toBe(404);
+    expect((await req("POST", `/v1/broker-requests/${request.id}/close`, asker)).json().request.status).toBe("closed");
+    expect((await forYou(h2)).map((o) => o.requestId)).not.toContain(request.id);
+    expect((await req("POST", `/v1/broker-requests/${request.id}/help`, h2, { message: "late" })).statusCode).toBe(409);
+    // Conversations outlive the request.
+    expect((await req("POST", `/v1/broker-requests/${request.id}/conversation/messages?with=${h1.id}`, asker, { body: "Thanks! Can we talk Friday?" })).statusCode).toBe(201);
+  });
+
+  it("Build a business: shown to members open to Advising or Collaboration, founders, and matching areas; expires after 7 days", async () => {
+    const asker = await member();
+    const advisor = await member();
+    const areaMatch = await member();
+    const neither = await member();
+    await db.query(`UPDATE people SET open_to_preferences = '{"selected":["advising"]}'::jsonb WHERE id = $1`, [advisor.id]);
+    await db.query(`INSERT INTO person_areas (person_id, label, position) VALUES ($1, $2, 0)`, [areaMatch.id, `Pricing${R}`]);
+    const created = await req("POST", "/v1/broker-requests", asker, { kind: "startups", title: `Pricing${R} for a B2B tool`, message: "Early stage, looking for a sanity check on plans." });
+    expect(created.statusCode, created.body).toBe(201);
+    const id = created.json().request.id as string;
+    const sees = async (who: Member) => ((await req("GET", "/v1/broker-requests/for-you", who)).json().opportunities as Array<{ requestId: string }>).some((o) => o.requestId === id);
+    expect(await sees(advisor)).toBe(true);
+    expect(await sees(areaMatch)).toBe(true);
+    expect(await sees(neither)).toBe(false);
+    await db.query(`UPDATE broker_requests SET expires_at = now() - interval '1 minute' WHERE id = $1`, [id]);
+    expect(await sees(advisor)).toBe(false);
+    expect((await req("GET", "/v1/broker-requests", asker)).json().requests.find((r: { id: string }) => r.id === id).status).toBe("expired");
   });
 
   it("job function: one tap on the profile", async () => {

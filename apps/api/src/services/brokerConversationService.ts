@@ -4,7 +4,7 @@ import { AppError } from "../lib/errors.js";
 import type { ExperienceBand, JobFunction } from "../lib/jobFunctions.js";
 import type { NoteDetails } from "../lib/noteDetails.js";
 import { webAppUrl } from "../lib/webAppUrl.js";
-import type { BrokerKind } from "../repos/brokerRepo.js";
+import type { BrokerDeliveryMode, BrokerKind } from "../repos/brokerRepo.js";
 import {
   BrokerConversationRepo,
   type BrokerConversationSummaryRow,
@@ -13,9 +13,12 @@ import {
 } from "../repos/brokerConversationRepo.js";
 import type { EmailSender } from "./emailSender.js";
 
+export { conversationKey } from "../repos/brokerConversationRepo.js";
+
 /*
- * Limited messaging for brokered requests. Once a helper says yes, the asker and that helper get one
- * private conversation tied to the request; no one's contact is shared by the platform. "Limited":
+ * Limited messaging for requests. Once a helper says yes (brokered) or taps "I can help" (shown), the
+ * asker and that helper get one private conversation tied to the request; no one's contact is shared
+ * by the platform. A shown request can have several, one per helper. "Limited":
  * only those two can read or write; text only; short messages; a per-sender rate limit; no more than a
  * few messages in a row without a reply; either person can close it; it goes read-only after a quiet
  * spell or a total number of messages. Links are kept as typed (the app makes them clickable, with no
@@ -51,6 +54,8 @@ export interface BrokerConversationSummary {
 
 export interface BrokerConversationView extends BrokerConversationSummary {
   requestId: string;
+  /** The helper in this conversation (the asker opens a shown request's conversations by helper). */
+  helperPersonId: string;
   /** Which side of the request the viewer is on. */
   role: "asker" | "helper";
   /** The other person: name, department and year for the header and a profile link. No contact. */
@@ -58,8 +63,10 @@ export interface BrokerConversationView extends BrokerConversationSummary {
   /** The request the conversation is about. */
   request: {
     kind: BrokerKind;
-    company: string;
-    jobFunction: JobFunction;
+    deliveryMode: BrokerDeliveryMode;
+    company: string | null;
+    jobFunction: JobFunction | null;
+    title: string | null;
     experienceBand: ExperienceBand | null;
     roleTitle: string | null;
     jobUrl: string | null;
@@ -131,15 +138,25 @@ export class BrokerConversationService {
     this.repo = new BrokerConversationRepo(pool);
   }
 
-  /** The thread when the viewer is the asker or the helper who said yes; 404 for anyone else. */
-  private async threadFor(repo: BrokerConversationRepo, requestId: string, personId: string, lock = false): Promise<BrokerThreadRow> {
-    const t = await repo.forParticipant(requestId, personId, lock);
-    if (!t) throw new AppError(404, "BROKER_CONVERSATION_NOT_FOUND", "Conversation not found.");
-    return t;
+  /**
+   * The thread when the viewer is the asker or that helper; 404 for anyone else. The asker of a request
+   * with several helpers says which one (helperPersonId); otherwise it can be left out.
+   */
+  private async threadFor(
+    repo: BrokerConversationRepo,
+    requestId: string,
+    personId: string,
+    helperPersonId: string | null,
+    lock = false
+  ): Promise<BrokerThreadRow> {
+    const rows = await repo.forParticipant(requestId, personId, helperPersonId, lock);
+    if (rows.length === 0) throw new AppError(404, "BROKER_CONVERSATION_NOT_FOUND", "Conversation not found.");
+    if (rows.length > 1) throw new AppError(400, "BROKER_CONVERSATION_HELPER_REQUIRED", "Choose whose conversation to open.");
+    return rows[0]!;
   }
 
-  async get(viewerPersonId: string, requestId: string): Promise<BrokerConversationView> {
-    const t = await this.threadFor(this.repo, requestId, viewerPersonId);
+  async get(viewerPersonId: string, requestId: string, helperPersonId: string | null = null): Promise<BrokerConversationView> {
+    const t = await this.threadFor(this.repo, requestId, viewerPersonId, helperPersonId);
     const counterpartId = t.initiator_person_id === viewerPersonId ? t.recipient_person_id : t.initiator_person_id;
     const [context, counterpart, messages, unread] = await Promise.all([
       this.repo.context(requestId),
@@ -151,6 +168,7 @@ export class BrokerConversationService {
     const reason = readOnlyReason(t, viewerPersonId, counterpart.unavailable);
     return {
       requestId,
+      helperPersonId: t.recipient_person_id,
       role: t.initiator_person_id === viewerPersonId ? "asker" : "helper",
       counterpart: {
         personId: counterpart.personId,
@@ -177,11 +195,11 @@ export class BrokerConversationService {
     };
   }
 
-  async send(viewerPersonId: string, requestId: string, rawBody: unknown): Promise<BrokerMessageDto> {
+  async send(viewerPersonId: string, requestId: string, rawBody: unknown, helperPersonId: string | null = null): Promise<BrokerMessageDto> {
     const body = normalizeBrokerMessage(rawBody);
     const out = await this.inTransaction(async (repo) => {
       // Locked, so a close and a send can't cross and the in-a-row count is exact.
-      const t = await this.threadFor(repo, requestId, viewerPersonId, true);
+      const t = await this.threadFor(repo, requestId, viewerPersonId, helperPersonId, true);
       const counterpartId = t.initiator_person_id === viewerPersonId ? t.recipient_person_id : t.initiator_person_id;
       const counterpart = await repo.participant(counterpartId);
       const reason = readOnlyReason(t, viewerPersonId, counterpart?.unavailable ?? true);
@@ -207,7 +225,13 @@ export class BrokerConversationService {
       const hadUnread = (await repo.unreadFor(t.id, counterpartId)) > 0;
       const message = await repo.addMessage(t.id, viewerPersonId, body);
       await repo.markRead(t.id, viewerPersonId);
-      return { message, counterpart, hadUnread, role: t.initiator_person_id === viewerPersonId ? ("asker" as const) : ("helper" as const) };
+      return {
+        message,
+        counterpart,
+        hadUnread,
+        helperId: t.recipient_person_id,
+        role: t.initiator_person_id === viewerPersonId ? ("asker" as const) : ("helper" as const)
+      };
     });
 
     if (!out.hadUnread && out.counterpart && env.BROKER_EMAILS_ENABLED) {
@@ -223,11 +247,14 @@ export class BrokerConversationService {
           paragraphs: [
             context?.kind === "referral"
               ? `${name} sent you a message about the referral at ${context.company}.`
-              : `${name} sent you a message about the hiring request${context ? ` (${context.company})` : ""}.`,
+              : context?.kind === "hiring"
+                ? `${name} sent you a message about the hiring request (${context.company}).`
+                : `${name} sent you a message about your request${context?.title ? ` "${context.title}"` : ""}.`,
             "Read and reply on Alma Mater."
           ],
           ctaLabel: "Open the conversation",
-          ctaUrl: `${webAppUrl()}/requests/${requestId}/conversation`
+          // The asker reaches a helper's conversation by helper (a shown request can have several).
+          ctaUrl: `${webAppUrl()}/requests/${requestId}/conversation${out.role === "helper" ? `?with=${out.helperId}` : ""}`
         });
       } catch (err) {
         console.error("[broker] message_received email failed (the app still shows it):", err);
@@ -237,21 +264,24 @@ export class BrokerConversationService {
     return { id: out.message.id, mine: true, body: out.message.body, createdAt: out.message.createdAt.toISOString() };
   }
 
-  async markRead(viewerPersonId: string, requestId: string): Promise<void> {
-    const t = await this.threadFor(this.repo, requestId, viewerPersonId);
+  async markRead(viewerPersonId: string, requestId: string, helperPersonId: string | null = null): Promise<void> {
+    const t = await this.threadFor(this.repo, requestId, viewerPersonId, helperPersonId);
     await this.repo.markRead(t.id, viewerPersonId);
   }
 
   /** Either person can close (leave) the conversation; it stays readable, and no one can write again. */
-  async close(viewerPersonId: string, requestId: string): Promise<void> {
-    const t = await this.threadFor(this.repo, requestId, viewerPersonId);
+  async close(viewerPersonId: string, requestId: string, helperPersonId: string | null = null): Promise<void> {
+    const t = await this.threadFor(this.repo, requestId, viewerPersonId, helperPersonId);
     if (t.status !== "open") throw new AppError(409, "BROKER_CONVERSATION_CLOSED", "This conversation is already closed.");
     if (!(await this.repo.close(t.id, viewerPersonId))) {
       throw new AppError(409, "BROKER_CONVERSATION_CLOSED", "This conversation is already closed.");
     }
   }
 
-  /** The viewer's conversations for these requests (lists show a way in and unread counts). */
+  /**
+   * The viewer's conversations for these requests (lists show a way in and unread counts), keyed by
+   * conversationKey(request, helper).
+   */
   async summaries(viewerPersonId: string, requestIds: string[]): Promise<Map<string, BrokerConversationSummary>> {
     const rows = await this.repo.summaries(viewerPersonId, requestIds);
     const out = new Map<string, BrokerConversationSummary>();

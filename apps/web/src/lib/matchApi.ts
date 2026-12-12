@@ -1,5 +1,4 @@
 import { api, type ApiError, type SearchProfileView } from "../api/client";
-import type { BulletinUiCategory } from "./bulletinPostCardUtils";
 import type { OpenToOptionId } from "./openToPreferences";
 
 /** Must match `MATCH_CATEGORIES` in apps/api/src/lib/matchIntent.ts. */
@@ -131,18 +130,19 @@ export function matchHref(question: string): string {
 }
 
 /** Bulletin category to preselect when a question found nobody. */
-export function bulletinCategoryForMatch(category: MatchCategory | null): BulletinUiCategory {
+/**
+ * Ask's "Ask alumni for me": which request a question becomes (there is no Wall). A referral question
+ * becomes a referral request, founder advice becomes Build a business, and everything else becomes
+ * Something else (routed with Ask's matcher). Hiring has its own choices on the page.
+ */
+export function requestKindForMatch(category: MatchCategory | null): "referral" | "startups" | "general" {
   switch (category) {
     case "referral":
-    case "interview_prep":
-    case "career_switch":
-      return "careers";
-    case "hiring":
-      return "hiring";
+      return "referral";
     case "founder_advice":
       return "startups";
     default:
-      return "guidance";
+      return "general";
   }
 }
 

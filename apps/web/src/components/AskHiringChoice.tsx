@@ -1,9 +1,9 @@
 import { LineIcon, type LineIconName } from "./LineIcon";
 
-export type AskHiringAction = "share" | "find" | "recommend";
+export type AskHiringAction = "ask" | "find" | "recommend";
 
 const OPTIONS: ReadonlyArray<{ id: AskHiringAction; title: string; line: string; icon: LineIconName; soon?: boolean }> = [
-  { id: "share", title: "Share the role", line: "Post it on the Wall. You can also privately ask matching alumni.", icon: "wall" },
+  { id: "ask", title: "Ask matching alumni", line: "We privately ask alumni with this function and experience, and connect you with whoever says yes.", icon: "mail" },
   { id: "find", title: "Find candidates", line: "See alumni who do this role, and reach out or ask them privately.", icon: "people" },
   { id: "recommend", title: "Ask alumni to recommend people", line: "Coming soon", icon: "referral", soon: true },
 ];
@@ -15,7 +15,8 @@ function roleWithArticle(role: string): string {
 
 /**
  * Ask recognised a hiring question: instead of a people list, the hirer picks what they want to do.
- * Recommending people is shown but not available yet (approved: coming soon).
+ * There is no Wall to share the role on: "Ask matching alumni" asks them privately. Recommending people
+ * is shown but not available yet (approved: coming soon).
  */
 export function AskHiringChoice({ role, onPick }: { role: string; onPick: (action: AskHiringAction) => void }) {
   return (

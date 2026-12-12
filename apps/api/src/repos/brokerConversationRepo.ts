@@ -1,14 +1,20 @@
 import type { DbExecutor } from "../db/types.js";
 import { isExperienceBand, isJobFunction, type ExperienceBand, type JobFunction } from "../lib/jobFunctions.js";
 import type { NoteDetails } from "../lib/noteDetails.js";
-import type { BrokerKind } from "./brokerRepo.js";
+import type { BrokerDeliveryMode, BrokerKind } from "./brokerRepo.js";
 import { DOMAIN_DIRECTORY } from "../lib/domainAllowlist.js";
 
 /**
- * Brokered conversations (migration 079): a connection thread of kind 'broker', one per connected
- * request, between the asker (initiator) and the helper who said yes (recipient). Messages live in
+ * Request conversations (migrations 079, 081): a connection thread of kind 'broker' between the asker
+ * (initiator) and a helper (recipient), one per request per helper: the helper who said yes to a
+ * brokered request, or each helper who tapped "I can help" on a shown one. Messages live in
  * connection_messages like every other thread; read state in connection_thread_reads.
  */
+
+/** Lists key the viewer's conversations by request and helper (a shown request can have several). */
+export function conversationKey(requestId: string, helperPersonId: string): string {
+  return `${requestId}:${helperPersonId}`;
+}
 
 export interface BrokerThreadRow {
   id: string;
@@ -26,8 +32,12 @@ export interface BrokerThreadRow {
 
 export interface BrokerThreadContext {
   kind: BrokerKind;
-  company: string;
-  jobFunction: JobFunction;
+  deliveryMode: BrokerDeliveryMode;
+  /** Brokered requests only. */
+  company: string | null;
+  jobFunction: JobFunction | null;
+  /** Shown requests: the asker's headline. */
+  title: string | null;
   experienceBand: ExperienceBand | null;
   roleTitle: string | null;
   jobUrl: string | null;
@@ -58,6 +68,8 @@ export interface BrokerMessageRow {
 export interface BrokerConversationSummaryRow {
   requestId: string;
   threadId: string;
+  /** The helper in this conversation (the recipient). */
+  helperPersonId: string;
   status: BrokerThreadRow["status"];
   closedByPersonId: string | null;
   createdAt: Date;
@@ -69,10 +81,15 @@ export interface BrokerConversationSummaryRow {
 
 /** Conversations where the newest message is from the other person (for notifications). */
 export interface BrokerMessageNotificationRow {
+  threadId: string;
   requestId: string;
   requestKind: BrokerKind;
-  company: string;
+  company: string | null;
   roleTitle: string | null;
+  title: string | null;
+  /** The helper in this conversation; the asker opens it with this (a shown request has several). */
+  helperPersonId: string;
+  viewerIsAsker: boolean;
   counterpartPersonId: string;
   counterpartFullName: string | null;
   lastBody: string;
@@ -84,7 +101,7 @@ export interface BrokerMessageNotificationRow {
 export interface BrokerConnectedRow {
   requestId: string;
   requestKind: BrokerKind;
-  company: string;
+  company: string | null;
   roleTitle: string | null;
   connectedAt: Date;
   helperPersonId: string;
@@ -100,13 +117,14 @@ const THREAD_COLUMNS = `
 export class BrokerConversationRepo {
   constructor(private readonly db: DbExecutor) {}
 
-  /** Opens the conversation for a request that just connected (in the caller's transaction). */
+  /** Opens the asker's conversation with this helper about the request (in the caller's transaction). */
   async create(requestId: string, askerPersonId: string, helperPersonId: string): Promise<string> {
     const r = await this.db.query<{ id: string }>(
       `
       INSERT INTO connection_threads (initiator_person_id, recipient_person_id, status, kind, broker_request_id)
       VALUES ($1, $2, 'open', 'broker', $3)
-      ON CONFLICT (broker_request_id) WHERE broker_request_id IS NOT NULL DO UPDATE SET broker_request_id = EXCLUDED.broker_request_id
+      ON CONFLICT (broker_request_id, recipient_person_id) WHERE broker_request_id IS NOT NULL
+        DO UPDATE SET broker_request_id = EXCLUDED.broker_request_id
       RETURNING id
       `,
       [askerPersonId, helperPersonId, requestId]
@@ -114,42 +132,56 @@ export class BrokerConversationRepo {
     return r.rows[0]!.id;
   }
 
-  /** The request's conversation, only when the viewer is one of its two people (otherwise null). */
-  async forParticipant(requestId: string, personId: string, lock = false): Promise<BrokerThreadRow | null> {
+  /**
+   * The viewer's conversations about the request: theirs as the helper, or, as the asker, the one with
+   * this helper (every one when helperPersonId is null; up to two rows, so the caller can tell one from
+   * several). Empty when the viewer is in none of them.
+   */
+  async forParticipant(requestId: string, personId: string, helperPersonId: string | null, lock = false): Promise<BrokerThreadRow[]> {
     const r = await this.db.query<BrokerThreadRow>(
       `
       SELECT ${THREAD_COLUMNS}
       FROM connection_threads t
       WHERE t.broker_request_id = $1
         AND t.kind = 'broker'
-        AND (t.initiator_person_id = $2 OR t.recipient_person_id = $2)
+        AND (
+          t.recipient_person_id = $2
+          OR (t.initiator_person_id = $2 AND ($3::uuid IS NULL OR t.recipient_person_id = $3::uuid))
+        )
+      ORDER BY t.created_at, t.id
+      LIMIT 2
       ${lock ? "FOR UPDATE OF t" : ""}
       `,
-      [requestId, personId]
+      [requestId, personId, helperPersonId]
     );
-    return r.rows[0] ?? null;
+    return r.rows;
   }
 
   async context(requestId: string): Promise<BrokerThreadContext | null> {
     const r = await this.db.query<{
       kind: BrokerKind;
-      company: string;
-      job_function: string;
+      delivery_mode: BrokerDeliveryMode;
+      company: string | null;
+      job_function: string | null;
+      title: string | null;
       experience_band: string | null;
       role_title: string | null;
       job_url: string | null;
       message: string;
       details: NoteDetails | null;
     }>(
-      `SELECT kind, company, job_function, experience_band, role_title, job_url, message, details FROM broker_requests WHERE id = $1`,
+      `SELECT kind, delivery_mode, company, job_function, title, experience_band, role_title, job_url, message, details
+       FROM broker_requests WHERE id = $1`,
       [requestId]
     );
     const row = r.rows[0];
     if (!row) return null;
     return {
       kind: row.kind,
+      deliveryMode: row.delivery_mode,
       company: row.company,
-      jobFunction: isJobFunction(row.job_function) ? row.job_function : "other",
+      title: row.title,
+      jobFunction: row.job_function === null ? null : isJobFunction(row.job_function) ? row.job_function : "other",
       experienceBand: isExperienceBand(row.experience_band) ? row.experience_band : null,
       roleTitle: row.role_title,
       jobUrl: row.job_url,
@@ -267,12 +299,13 @@ export class BrokerConversationRepo {
     return (r.rowCount ?? 0) > 0;
   }
 
-  /** The viewer's conversations for these requests, keyed by request id. */
+  /** The viewer's conversations for these requests, keyed by conversationKey(request, helper). */
   async summaries(personId: string, requestIds: string[]): Promise<Map<string, BrokerConversationSummaryRow>> {
     if (requestIds.length === 0) return new Map();
     const r = await this.db.query<{
       request_id: string;
       thread_id: string;
+      helper_person_id: string;
       status: BrokerThreadRow["status"];
       closed_by_person_id: string | null;
       created_at: Date;
@@ -282,7 +315,8 @@ export class BrokerConversationRepo {
       counterpart_unavailable: boolean;
     }>(
       `
-      SELECT t.broker_request_id AS request_id, t.id AS thread_id, t.status, t.closed_by_person_id, t.created_at,
+      SELECT t.broker_request_id AS request_id, t.id AS thread_id, t.recipient_person_id AS helper_person_id,
+        t.status, t.closed_by_person_id, t.created_at,
         (SELECT max(m.created_at) FROM connection_messages m WHERE m.thread_id = t.id) AS last_message_at,
         (SELECT count(*)::int FROM connection_messages m WHERE m.thread_id = t.id) AS message_count,
         (
@@ -301,10 +335,11 @@ export class BrokerConversationRepo {
     );
     return new Map(
       r.rows.map((row) => [
-        row.request_id,
+        conversationKey(row.request_id, row.helper_person_id),
         {
           requestId: row.request_id,
           threadId: row.thread_id,
+          helperPersonId: row.helper_person_id,
           status: row.status,
           closedByPersonId: row.closed_by_person_id,
           createdAt: row.created_at,
@@ -320,10 +355,14 @@ export class BrokerConversationRepo {
   /** Conversations whose newest message came from the other person, newest first. */
   async messageNotifications(personId: string, limit: number): Promise<BrokerMessageNotificationRow[]> {
     const r = await this.db.query<{
+      thread_id: string;
       request_id: string;
       request_kind: BrokerKind;
-      company: string;
+      company: string | null;
       role_title: string | null;
+      title: string | null;
+      helper_person_id: string;
+      viewer_is_asker: boolean;
       counterpart_person_id: string;
       counterpart_full_name: string | null;
       last_body: string;
@@ -333,7 +372,7 @@ export class BrokerConversationRepo {
     }>(
       `
       WITH mine AS (
-        SELECT t.id, t.broker_request_id,
+        SELECT t.id, t.broker_request_id, t.recipient_person_id AS helper_id, (t.initiator_person_id = $1) AS viewer_is_asker,
           CASE WHEN t.initiator_person_id = $1 THEN t.recipient_person_id ELSE t.initiator_person_id END AS counterpart_id
         FROM connection_threads t
         WHERE t.kind = 'broker' AND (t.initiator_person_id = $1 OR t.recipient_person_id = $1)
@@ -342,7 +381,8 @@ export class BrokerConversationRepo {
         FROM connection_messages m JOIN mine ON mine.id = m.thread_id
         ORDER BY m.thread_id, m.created_at DESC, m.id DESC
       )
-      SELECT mine.broker_request_id AS request_id, br.kind AS request_kind, br.company, br.role_title,
+      SELECT mine.id AS thread_id, mine.broker_request_id AS request_id, br.kind AS request_kind, br.company, br.role_title,
+        br.title, mine.helper_id AS helper_person_id, mine.viewer_is_asker,
         mine.counterpart_id AS counterpart_person_id, cp.full_name AS counterpart_full_name,
         lm.body AS last_body, lm.created_at AS last_created_at, rd.last_read_at,
         (
@@ -361,10 +401,14 @@ export class BrokerConversationRepo {
       [personId, limit]
     );
     return r.rows.map((row) => ({
+      threadId: row.thread_id,
       requestId: row.request_id,
       requestKind: row.request_kind,
       company: row.company,
       roleTitle: row.role_title,
+      title: row.title,
+      helperPersonId: row.helper_person_id,
+      viewerIsAsker: row.viewer_is_asker,
       counterpartPersonId: row.counterpart_person_id,
       counterpartFullName: row.counterpart_full_name,
       lastBody: row.last_body,
@@ -379,7 +423,7 @@ export class BrokerConversationRepo {
     const r = await this.db.query<{
       request_id: string;
       kind: BrokerKind;
-      company: string;
+      company: string | null;
       role_title: string | null;
       connected_at: Date;
       helper_person_id: string;

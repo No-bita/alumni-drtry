@@ -14,8 +14,8 @@ vi.mock("../src/components/Nav", () => ({ Nav: () => <nav /> }));
 vi.mock("../src/contexts/AuthContext", () => ({
   useAuth: () => ({ status: "authenticated", myProfile: { fullName: "Viewer Person" } }),
 }));
-vi.mock("../src/components/PostBulletinFlow", () => ({
-  PostBulletinFlow: forwardRef(function MockFlow(_props, ref) {
+vi.mock("../src/components/broker/RequestComposer", () => ({
+  RequestComposer: forwardRef(function MockComposer(_props, ref) {
     useImperativeHandle(ref, () => ({ open: bulletinOpen, close: vi.fn() }));
     return null;
   }),
@@ -188,11 +188,25 @@ describe("Ask mode", () => {
     );
   });
 
-  it("offers to post a bulletin when nobody matches", async () => {
+  it("nobody matches: Ask alumni for me turns a referral question into a referral request (no Wall)", async () => {
     post.mockResolvedValue({ data: { intent, needsDetail: false, results: [], fallback: "post_bulletin" } });
     mount("/search?ask=referral+for+PM+at+Razorpay");
-    fireEvent.click(await screen.findByRole("button", { name: "Post this as a bulletin" }));
-    expect(bulletinOpen).toHaveBeenCalledWith({ category: "careers", headline: "referral for PM at Razorpay" });
+    expect(screen.queryByRole("button", { name: /bulletin/i })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Ask alumni for me" }));
+    expect(bulletinOpen).toHaveBeenCalledWith({ category: "referral", company: intent.company });
+  });
+
+  it("Ask alumni for me sends founder advice to Build a business and anything else to Something else", async () => {
+    post.mockResolvedValue({ data: { intent: { ...intent, category: "founder_advice" }, needsDetail: false, results: [], fallback: "post_bulletin" } });
+    mount("/search?ask=advice+on+raising+a+seed+round");
+    fireEvent.click(await screen.findByRole("button", { name: "Ask alumni for me" }));
+    expect(bulletinOpen).toHaveBeenCalledWith({ category: "startups", title: "advice on raising a seed round" });
+    cleanup();
+    bulletinOpen.mockReset();
+    post.mockResolvedValue({ data: { intent: { ...intent, category: "interview_prep" }, needsDetail: false, results: [], fallback: "post_bulletin" } });
+    mount("/search?ask=interview+prep+for+Razorpay");
+    fireEvent.click(await screen.findByRole("button", { name: "Ask alumni for me" }));
+    expect(bulletinOpen).toHaveBeenCalledWith({ category: "general", title: "interview prep for Razorpay" });
   });
 
   it("asks for the missing company on a vague referral question", async () => {

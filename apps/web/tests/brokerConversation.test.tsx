@@ -199,7 +199,7 @@ describe("the conversation", () => {
       throw Object.assign(new Error("Conversation not found."), { code: "BROKER_CONVERSATION_NOT_FOUND" });
     });
     wrap(<BrokerConversationThread requestId="r1" />);
-    expect((await screen.findByRole("alert")).textContent).toMatch(/Only the member who asked and the alum who said yes can see it/);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Only the member who asked and the alum they.re talking with can see it/);
   });
 });
 

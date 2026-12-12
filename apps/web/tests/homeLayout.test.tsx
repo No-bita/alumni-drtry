@@ -18,8 +18,8 @@ vi.mock("../src/contexts/AuthContext", () => ({ useAuth: () => authState.value }
 vi.mock("../src/components/WhatsAppFloatingButton", () => ({ WhatsAppFloatingButton: () => null }));
 vi.mock("../src/components/FeedbackDialog", () => ({ FeedbackDialog: () => <div role="dialog">Feedback form</div> }));
 vi.mock("../src/lib/betaAnalytics", () => ({ trackBetaUsageEvent: vi.fn() }));
-vi.mock("../src/components/PostBulletinFlow", () => ({
-  PostBulletinFlow: forwardRef(function MockFlow(_props, ref) {
+vi.mock("../src/components/broker/RequestComposer", () => ({
+  RequestComposer: forwardRef(function MockComposer(_props, ref) {
     useImperativeHandle(ref, () => ({ open: composerOpen, close: vi.fn() }));
     return null;
   }),
@@ -51,7 +51,7 @@ function mockApi(overrides: Record<string, unknown> = {}) {
     if (path === "/v1/contact-requests/sent") return { requests: [] };
     if (path === "/v1/broker-asks") return { asks: [] };
     if (path === "/v1/broker-requests") return { requests: [] };
-    if (path.startsWith("/v1/intentcasts")) return { intentcasts: [], totalCount: 0, responses: [], pageInfo: { hasMore: false, nextOffset: null } };
+    if (path === "/v1/broker-requests/for-you") return { opportunities: [] };
     throw new Error(path);
   });
 }
@@ -85,15 +85,51 @@ describe("Home redesign", () => {
     expect(container.querySelector(".home-ideal__rail")).toBeNull();
   });
 
-  it("asks for the Wall ranked for the viewer", async () => {
+  it("never reads the Wall: Opportunities for you are the requests shown to the viewer", async () => {
     mockApi();
     wrap(<Home />);
-    await waitFor(() =>
-      expect(apiGet).toHaveBeenCalledWith(expect.stringContaining("/v1/intentcasts?limit=48&offset=0&excludeAuthorSoftDeleted=true&scope=home_wall&sort=for_you"), expect.anything()),
-    );
+    expect(await screen.findByText("Nothing for you right now. We'll show requests here when you match one.")).toBeTruthy();
+    expect(apiGet).toHaveBeenCalledWith("/v1/broker-requests/for-you", expect.anything());
+    expect(apiGet.mock.calls.some((c) => String(c[0]).startsWith("/v1/intentcasts"))).toBe(false);
   });
 
-  it("tiles start the composer at Careers, Startups and General; Get advice goes to the ask box", () => {
+  const opportunity = {
+    requestId: "s1", kind: "general", title: "Intro to someone at Razorpay", message: "How is their partnerships team set up?",
+    shownAt: now, expiresAt: now, respondedAt: null, conversation: null,
+    asker: { personId: "p9", fullName: "Kiran Mehta", institutionName: "IIT Bombay", batchYear: 2018, departmentCode: null },
+  };
+
+  it("Opportunities for you: a compact row opens the request; I can help sends a first message and opens the chat", async () => {
+    mockApi({ "/v1/broker-requests/for-you": { opportunities: [opportunity] } });
+    apiPost.mockImplementation(async () => ({ data: { requestId: "s1" } }));
+    wrap(<Home />);
+    const row = await screen.findByRole("button", { name: /Intro to someone at Razorpay/ });
+    expect(row.textContent).toContain("Something else · Kiran Mehta · IIT Bombay");
+    expect(row.textContent).toContain("New");
+    fireEvent.click(row);
+    const dialog = await screen.findByRole("dialog", { name: "Intro to someone at Razorpay" });
+    expect(within(dialog).getByText("How is their partnerships team set up?")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "I can help" }));
+    const send = within(dialog).getByRole("button", { name: "Send" }) as HTMLButtonElement;
+    expect(send.disabled).toBe(true);
+    fireEvent.change(within(dialog).getByLabelText("Your message to Kiran"), { target: { value: "I lead partnerships there, happy to explain." } });
+    fireEvent.click(send);
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith("/v1/broker-requests/s1/help", { message: "I lead partnerships there, happy to explain." }));
+  });
+
+  it("Opportunities you already offered help on open your chat instead", async () => {
+    const convo = { state: "open", readOnlyReason: null, unreadCount: 2, messageCount: 3, lastMessageAt: now };
+    mockApi({ "/v1/broker-requests/for-you": { opportunities: [{ ...opportunity, respondedAt: now, conversation: convo }] } });
+    wrap(<Home />);
+    const row = await screen.findByRole("button", { name: /Intro to someone at Razorpay/ });
+    expect(row.textContent).toContain("2 new");
+    fireEvent.click(row);
+    const dialog = await screen.findByRole("dialog", { name: "Intro to someone at Razorpay" });
+    expect(within(dialog).queryByRole("button", { name: "I can help" })).toBeNull();
+    expect(within(dialog).getByRole("link", { name: /2 new messages/ }).getAttribute("href")).toBe("/requests/s1/conversation");
+  });
+
+  it("tiles start a request: Career help, Build a business and Something else; Get advice goes to the ask box", () => {
     mockApi();
     wrap(<Home />);
     fireEvent.click(screen.getByRole("button", { name: /Career help/ }));

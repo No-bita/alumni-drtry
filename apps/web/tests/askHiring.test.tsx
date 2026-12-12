@@ -15,8 +15,8 @@ vi.mock("../src/components/Nav", () => ({ Nav: () => <nav /> }));
 vi.mock("../src/contexts/AuthContext", () => ({
   useAuth: () => ({ status: "authenticated", myProfile: { fullName: "Viewer Person" } }),
 }));
-vi.mock("../src/components/PostBulletinFlow", () => ({
-  PostBulletinFlow: forwardRef(function MockFlow(_props, ref) {
+vi.mock("../src/components/broker/RequestComposer", () => ({
+  RequestComposer: forwardRef(function MockComposer(_props, ref) {
     useImperativeHandle(ref, () => ({ open: bulletinOpen, close: vi.fn() }));
     return null;
   }),
@@ -58,16 +58,20 @@ describe("Ask: hiring", () => {
     mount();
     expect(await screen.findByRole("heading", { name: "Looks like you're hiring for a Product Manager role. What would you like to do?" })).toBeTruthy();
     expect(screen.queryByText("Ananya Rao")).toBeNull();
-    expect(screen.getByRole("button", { name: /Share the role/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Ask matching alumni/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Share the role/ })).toBeNull(); // there is no Wall
     expect(screen.getByRole("button", { name: /Find candidates/ })).toBeTruthy();
     expect((screen.getByRole("button", { name: /Ask alumni to recommend people/ }) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("Share the role opens the composer at Hiring, filled in from the question", async () => {
+  it("Ask matching alumni opens the private ask, filled in from the question (no Wall post)", async () => {
     post.mockResolvedValue({ data: { intent, needsDetail: false, results: [], fallback: "post_bulletin" } });
     mount();
-    fireEvent.click(await screen.findByRole("button", { name: /Share the role/ }));
-    expect(bulletinOpen).toHaveBeenCalledWith({ category: "hiring", hiring: { jobFunction: "product", roleTitle: "Product Manager", company: "Acme" } });
+    fireEvent.click(await screen.findByRole("button", { name: /Ask matching alumni/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Ask matching alumni privately" });
+    expect(within(dialog).getByRole("radio", { name: "Product" }).getAttribute("aria-checked")).toBe("true");
+    expect((within(dialog).getByLabelText(/Role title/) as HTMLInputElement).value).toBe("Product Manager");
+    expect(bulletinOpen).not.toHaveBeenCalled();
   });
 
   it("Find candidates lists alumni who do the role; Reach out sends a Hiring note", async () => {

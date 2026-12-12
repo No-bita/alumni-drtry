@@ -1,9 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router-dom";
-import type { IntentcastFeedItem } from "../src/api/client";
-import { HomeOpportunityRail } from "../src/components/HomeOpportunityRail";
 import { WallEmptyPrompt } from "../src/components/WallEmptyPrompt";
 import {
   WALL_EMPTY_EXAMPLES,
@@ -12,45 +8,12 @@ import {
   buildWallEmptyScript,
 } from "../src/lib/wallEmptyScript";
 
-vi.mock("../src/components/CareerIntentFeedRows", () => ({
-  IntentcastActivityRowsList: ({ rows }: { rows: Array<{ roleHeader: string }> }) => (
-    <div>{rows.map((row) => <p key={row.roleHeader}>{row.roleHeader}</p>)}</div>
-  ),
-}));
-
-const EMPTY_COUNTS = { careers: 0, hiring: 0, relocation: 0, startups: 0, guidance: 0, replies: 0 };
-const POST: IntentcastFeedItem = {
-  id: "p1", authorPersonId: "a1", authorFullName: "Test Author",
-  authorDepartmentCode: "CSE", authorDepartmentName: "Computer Science",
-  category: "collaboration", content: "[[cat:startups]]\nTest project\nDetails for the project.",
-  status: "active", expiresAt: "2026-12-01T00:00:00Z", closedAt: null,
-  createdAt: "2026-11-01T00:00:00Z", editableUntil: "2026-11-02T00:00:00Z",
-  responseCount: 0, viewerHasResponded: false,
-};
-
 function renderCard() {
   const onPost = vi.fn();
   const view = render(<WallEmptyPrompt onPost={onPost} />);
   return { ...view, onPost };
 }
 
-function renderRail(props: { intentcasts?: IntentcastFeedItem[]; counts?: typeof EMPTY_COUNTS; onPost?: () => void } = {}) {
-  const onPost = props.onPost ?? vi.fn();
-  const view = render(
-    <MemoryRouter>
-      <QueryClientProvider client={new QueryClient()}>
-        <HomeOpportunityRail
-          intentcasts={props.intentcasts ?? []}
-          activeCategory="all"
-          onCategoryChange={() => {}}
-          categoryCounts={props.counts ?? EMPTY_COUNTS}
-          onPost={onPost}
-        />
-      </QueryClientProvider>
-    </MemoryRouter>,
-  );
-  return { ...view, onPost };
-}
 
 const typed = () => screen.queryByTestId("wall-empty-typed")?.textContent ?? null;
 // The Wall header has no Post button since the Home redesign (the tiles start posts), so no ripple either.
@@ -168,17 +131,7 @@ describe("Empty Wall: example posts typing in, then a ripple on Post to The Wall
     expect(card.querySelector("[aria-live]")).toBeNull();
   });
 
-  it("Home's Opportunities for you shows a plain note, not the example card, when the Wall is empty", () => {
-    renderRail();
-    expect(screen.queryByRole("button", { name: "Write your first post on The Wall" })).toBeNull();
-    expect(screen.queryByTestId("wall-empty-typed")).toBeNull();
-    expect(screen.getByText("No posts yet.")).toBeTruthy();
-  });
 
-  it("the empty note is not shown when there are posts", () => {
-    renderRail({ intentcasts: [POST], counts: { ...EMPTY_COUNTS, startups: 1 } });
-    expect(screen.queryByText("No posts yet.")).toBeNull();
-  });
 
   it("pauses while the tab is hidden and resumes when it's visible again", () => {
     renderCard();

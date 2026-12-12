@@ -3,7 +3,6 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import type { IntentcastFeedItem } from "../src/api/client";
 
 const apiGet = vi.hoisted(() => vi.fn());
 const authState = vi.hoisted(() => ({ value: null as unknown }));
@@ -11,7 +10,6 @@ vi.mock("../src/lib/assertApiGet", () => ({ assertApiGet: apiGet }));
 vi.mock("../src/contexts/AuthContext", () => ({ useAuth: () => authState.value }));
 
 import { HomeAskBox } from "../src/components/HomeAskBox";
-import { HomeOpportunityRail } from "../src/components/HomeOpportunityRail";
 import { ReachoutsWaitingCard } from "../src/components/ReachoutsWaitingCard";
 import { YourReachoutsCard } from "../src/components/YourReachoutsCard";
 
@@ -31,13 +29,6 @@ function signedIn(openTo: string[] = []) {
     myProfile: { id: "me1", fullName: "Me", openToPreferences: { selected: openTo } },
   };
 }
-
-const post = (id: string): IntentcastFeedItem =>
-  ({
-    id, authorPersonId: `a-${id}`, authorFullName: `Author ${id}`, authorDepartmentCode: "cse", authorDepartmentName: "CSE", authorBatchYear: 2019,
-    category: "collaboration", content: `Looking for a flatmate ${id}\n\nMoving in January`, status: "open", expiresAt: "2099-01-01", closedAt: null,
-    createdAt: new Date().toISOString(), editableUntil: "2099-01-01", responseCount: 0,
-  }) as IntentcastFeedItem;
 
 beforeEach(() => {
   apiGet.mockReset();
@@ -103,8 +94,9 @@ describe("Reachout cards", () => {
   it("Your reachouts: requests we're asking around for come first, with where they stand; connected ones show as the accepted note", async () => {
     const now = new Date().toISOString();
     const req = (id: string, status: string, extra: Record<string, unknown> = {}) => ({
-      id, kind: "referral", company: `Co ${id}`, jobFunction: "product", experienceBand: null, roleTitle: null, jobUrl: null, status,
-      askedCount: 6, seenCount: 2, createdAt: now, expiresAt: now, firstSeenAt: now, connectedAt: null, expiredAt: null, intentcastId: null, connection: null, ...extra,
+      id, kind: "referral", deliveryMode: "brokered", company: `Co ${id}`, jobFunction: "product", experienceBand: null, roleTitle: null, jobUrl: null,
+      title: null, message: "", status, askedCount: 6, seenCount: 2, createdAt: now, expiresAt: now, firstSeenAt: now, connectedAt: null, expiredAt: null,
+      closedAt: null, intentcastId: null, connection: null, conversation: null, responders: [], ...extra,
     });
     apiGet.mockImplementation(async (path: string) =>
       path === "/v1/broker-requests"
@@ -120,39 +112,29 @@ describe("Reachout cards", () => {
       expect.stringContaining("Alum 1"),
     ]);
   });
-});
 
-describe("The Wall on Home", () => {
-  const counts = (n: number) => ({ careers: 0, hiring: 0, relocation: 0, startups: 0, guidance: 0, general: n, replies: 0 });
-  const rail = (n: number, onPost = vi.fn()) =>
-    wrap(
-      <HomeOpportunityRail
-        intentcasts={Array.from({ length: n }, (_, i) => post(`p${i}`))}
-        activeCategory="all"
-        onCategoryChange={() => {}}
-        categoryCounts={counts(n)}
-        onPost={onPost}
-      />,
-    );
-
-  it("has an icon header and no Post button (the tiles start posts)", () => {
-    const { container } = rail(3);
-    expect(screen.getByRole("heading", { name: "Opportunities for you" })).toBeTruthy();
-    expect(screen.getByText("Roles, collaborations and other relevant asks from alumni.")).toBeTruthy();
-    expect(container.querySelector(".home-ideal__opportunities-header .hub-card__icon svg")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Post", exact: true })).toBeNull();
-  });
-
-  it("no invite line with 1-2 posts", () => {
-    rail(2);
-    expect(screen.queryByText(/Every alum here can see it/)).toBeNull();
-  });
-
-  it("no invite with 3 or more posts, or on an empty Wall (it has its own prompt)", () => {
-    rail(3);
-    expect(screen.queryByText(/Every alum here can see it/)).toBeNull();
-    cleanup();
-    rail(0);
-    expect(screen.queryByText(/Every alum here can see it/)).toBeNull();
+  it("Your reachouts: a shown request says who it reached, and each alum who offered help opens their own chat", async () => {
+    const now = new Date().toISOString();
+    const convo = (unread: number) => ({ state: "open", readOnlyReason: null, unreadCount: unread, messageCount: 1, lastMessageAt: now });
+    const shown = {
+      id: "s1", kind: "general", deliveryMode: "shown", company: null, jobFunction: null, experienceBand: null, roleTitle: null, jobUrl: null,
+      title: "Intro at Razorpay", message: "Context", status: "open", askedCount: 12, seenCount: 0, createdAt: now, expiresAt: now, firstSeenAt: null,
+      connectedAt: null, expiredAt: null, closedAt: null, intentcastId: null, connection: null, conversation: null,
+      responders: [
+        { personId: "h1", fullName: "Neha Iyer", respondedAt: now, conversation: convo(1) },
+        { personId: "h2", fullName: "Rahul Das", respondedAt: new Date(Date.now() - 60_000).toISOString(), conversation: convo(0) },
+      ],
+    };
+    apiGet.mockImplementation(async (path: string) => (path === "/v1/broker-requests" ? { requests: [shown] } : { requests: [] }));
+    wrap(<YourReachoutsCard />);
+    const section = (await screen.findByRole("heading", { name: "Your reachouts" })).closest("section")!;
+    const items = await within(section).findAllByRole("listitem");
+    expect(items.map((li) => li.textContent)).toEqual([
+      expect.stringContaining("Intro at RazorpayShown to 12 alumni · 2 offered helpShowing"),
+      expect.stringContaining("Neha IyerOffered help · Intro at Razorpay1 new"),
+      expect.stringContaining("Rahul DasOffered help · Intro at RazorpayOpen chat"),
+    ]);
+    expect(within(items[1]!).getByRole("link").getAttribute("href")).toBe("/requests/s1/conversation?with=h1");
   });
 });
+

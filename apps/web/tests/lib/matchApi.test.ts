@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   buildMatchSearch,
-  bulletinCategoryForMatch,
   matchHref,
   needsDetailPrompt,
   parseMatchUrlState,
+  requestKindForMatch,
 } from "../../src/lib/matchApi";
 
 describe("match URL state", () => {
@@ -34,10 +34,11 @@ describe("match URL state", () => {
 });
 
 describe("match helpers", () => {
-  it("maps categories to bulletin categories", () => {
-    expect(bulletinCategoryForMatch("referral")).toBe("careers");
-    expect(bulletinCategoryForMatch("founder_advice")).toBe("startups");
-    expect(bulletinCategoryForMatch(null)).toBe("guidance");
+  it("maps categories to the request Ask alumni for me opens (there is no Wall)", () => {
+    expect(requestKindForMatch("referral")).toBe("referral");
+    expect(requestKindForMatch("founder_advice")).toBe("startups");
+    expect(requestKindForMatch("interview_prep")).toBe("general");
+    expect(requestKindForMatch(null)).toBe("general");
   });
 
   it("asks for the missing field by category", () => {

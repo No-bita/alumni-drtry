@@ -5,7 +5,7 @@ import { ContactRequestRepo } from "../repos/contactRequestRepo.js";
 import { CitiesRepo } from "../repos/citiesRepo.js";
 import { IntentcastRepo } from "../repos/intentcastRepo.js";
 import type { AnnouncementService } from "./announcementService.js";
-import { BrokerRepo } from "../repos/brokerRepo.js";
+import { BrokerRepo, type BrokerKind, type BrokeredKind } from "../repos/brokerRepo.js";
 import { BrokerConversationRepo } from "../repos/brokerConversationRepo.js";
 
 const POST_PREVIEW_MAX = 160;
@@ -72,7 +72,7 @@ export type NotificationItemDto =
       occurredAt: string;
       unseen: boolean;
       askId: string;
-      requestKind: "referral" | "hiring";
+      requestKind: BrokeredKind;
       askerPersonId: string;
       askerFullName: string | null;
       company: string;
@@ -85,8 +85,8 @@ export type NotificationItemDto =
       occurredAt: string;
       unseen: boolean;
       requestId: string;
-      requestKind: "referral" | "hiring";
-      company: string;
+      requestKind: BrokeredKind;
+      company: string | null;
       roleTitle: string | null;
       helperPersonId: string;
       helperFullName: string | null;
@@ -101,8 +101,13 @@ export type NotificationItemDto =
       occurredAt: string;
       unseen: boolean;
       requestId: string;
-      requestKind: "referral" | "hiring";
-      company: string;
+      requestKind: BrokerKind;
+      /** Brokered requests. */
+      company: string | null;
+      /** Shown requests: the asker's headline. */
+      title: string | null;
+      /** Set when you are the asker: whose conversation it is (a shown request can have several). */
+      withPersonId: string | null;
       counterpartPersonId: string;
       counterpartFullName: string | null;
       lastMessagePreview: string;
@@ -115,8 +120,8 @@ export type NotificationItemDto =
       occurredAt: string;
       unseen: boolean;
       requestId: string;
-      requestKind: "referral" | "hiring";
-      company: string;
+      requestKind: BrokeredKind;
+      company: string | null;
       askedCount: number;
     }
   | {
@@ -257,7 +262,7 @@ export class NotificationService {
         occurredAt: at,
         unseen: unseen(at),
         requestId: c.requestId,
-        requestKind: c.requestKind,
+        requestKind: c.requestKind as BrokeredKind,
         company: c.company,
         roleTitle: c.roleTitle,
         helperPersonId: c.helperPersonId,
@@ -271,12 +276,14 @@ export class NotificationService {
       const read = m.lastReadAt !== null && m.lastReadAt.getTime() >= m.lastCreatedAt.getTime();
       items.push({
         kind: "broker_message_received",
-        id: `bm:${m.requestId}`,
+        id: `bm:${m.threadId}`,
         occurredAt: at,
         unseen: unseen(at) && !read,
         requestId: m.requestId,
         requestKind: m.requestKind,
         company: m.company,
+        title: m.title,
+        withPersonId: m.viewerIsAsker ? m.helperPersonId : null,
         counterpartPersonId: m.counterpartPersonId,
         counterpartFullName: m.counterpartFullName,
         lastMessagePreview: truncatePreview(m.lastBody, THREAD_PREVIEW_MAX),
@@ -308,7 +315,7 @@ export class NotificationService {
         occurredAt: at,
         unseen: unseen(at),
         requestId: r.id,
-        requestKind: r.kind,
+        requestKind: r.kind as BrokeredKind,
         company: r.company,
         askedCount: Number(r.asked_count)
       });

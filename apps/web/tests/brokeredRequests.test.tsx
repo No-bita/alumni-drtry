@@ -31,6 +31,11 @@ import { BrokerWhatsAppSetting } from "../src/components/broker/BrokerWhatsAppSe
 const request = (over: Partial<BrokerRequest> = {}): BrokerRequest => ({
   id: "r1",
   kind: "referral",
+  deliveryMode: "brokered",
+  title: null,
+  message: "Referral request: Product Manager at Swiggy",
+  closedAt: null,
+  responders: [],
   company: "Swiggy",
   jobFunction: "product",
   experienceBand: "3_7",
@@ -82,7 +87,7 @@ function wrap(ui: React.ReactNode) {
 
 beforeEach(() => {
   assertGet.mockImplementation(async (path: string) => {
-    if (path === "/v1/broker-requests/referral-companies") return { companies: [{ company: "Swiggy", alumni: 6 }] };
+    if (path.startsWith("/v1/broker-requests/referral-companies?q=")) return { companies: ["Swiggy"] };
     if (path === "/v1/me/occupations") return { occupations: [{ id: "o1", occupationTypeCode: "full_time_employment", roleTitle: "PM", isCurrent: true, organizationName: "Acme" }] };
     if (path === "/v1/broker-asks") return { asks: [ask()] };
     if (path === "/v1/broker-requests") return { requests: [request()] };
@@ -199,7 +204,7 @@ describe("Get a referral (brokered)", () => {
     wrap(<ReferralRequestFlow onClose={vi.fn()} />);
     expect(screen.queryByRole("radiogroup", { name: "Which function?" })).toBeNull();
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "Nobodyco" } });
-    expect(await screen.findByText("No alumni at Nobodyco on Alma Mater yet. Try a related company.")).toBeTruthy();
+    expect(await screen.findByText("No alumni we can ask at Nobodyco yet. Try a related company.")).toBeTruthy();
     expect(screen.queryByRole("radiogroup", { name: "Which function?" })).toBeNull();
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "swiggy" } });
     expect(await screen.findByText("We'll ask 6 alumni at Swiggy.")).toBeTruthy();
